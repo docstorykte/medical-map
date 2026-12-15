@@ -1,0 +1,755 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>전국 병의원 지도</title>
+<meta name="claude:search" content="전국 병원·의원·치과·한의원·보건기관 위치를 지도에 표시하고, 지도를 찍거나 현위치를 기준으로 반경 안의 의료기관 목록과 의원 진료과목별 개수를 보여 주는 지도 도구입니다. 왼쪽 패널에서 종별과 진료과목을 거르고 목록을 복사할 수 있습니다. 카카오맵·네이버 지도의 주변 검색과 비슷한 의료 상권 분석 화면입니다.">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/pretendard@1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#d5dbe0,#16191c);--card:light-dark(#fff,#1f2428);--ink:light-dark(#0b0d0f,#eef1f3);--mut:light-dark(#4b5560,#9ba6b0);--line:light-dark(#b8c1c9,#323940);--red:#e8251a;--s1:light-dark(#257de0,#338ced);--s2:light-dark(#f47230,#e76624);--s3:light-dark(#00b894,#00a888);--s4:light-dark(#66717c,#8f9aa5);--map:light-dark(#eef1f3,#0f1214);--base:light-dark(#aab4bd,#3a434b)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 "Pretendard Variable",Pretendard,"Apple SD Gothic Neo","Malgun Gothic",system-ui,sans-serif;display:grid;grid-template-rows:auto minmax(0,1fr);height:100dvh;overflow:hidden}
+button,input,select{font:inherit;color:inherit}
+button{cursor:pointer}
+:focus-visible{outline:2px solid var(--red);outline-offset:2px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<style>
+header{display:flex;align-items:center;gap:12px;padding:10px 16px;background:var(--ink);color:var(--bg);flex-wrap:wrap}
+header h1{margin:0;font-size:20px;line-height:1.1;font-weight:700;letter-spacing:-.01em}
+header .meta{font-size:13px;opacity:.75;flex:1 1 200px}
+header button{background:transparent;border:1px solid currentColor;border-radius:8px;padding:6px 12px;min-height:36px;font-size:13px;color:inherit}
+</style>
+<header>
+  <h1>전국 병의원 지도</h1>
+  <div class="meta" id="hdrMeta">데이터를 불러오는 중입니다</div>
+  <button id="keyBtn" type="button">카카오 키 설정</button>
+</header>
+
+<style>
+main{display:grid;grid-template-columns:400px minmax(0,1fr);min-height:0}
+aside{overflow-y:auto;border-right:1px solid var(--line);padding:14px 14px 40px;display:flex;flex-direction:column;gap:14px}
+.sec{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px}
+.sec h2{margin:0 0 8px;font-size:14px;font-weight:700}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.search{display:flex;gap:6px}
+.search input{flex:1;min-height:44px;border:1px solid var(--line);border-radius:10px;padding:0 12px;background:var(--card);font-size:16px}
+.btn{min-height:44px;border-radius:10px;border:1px solid var(--ink);background:var(--ink);color:var(--card);padding:0 14px;font-weight:600;font-size:14px}
+.btn.ghost{background:transparent;color:var(--ink);border-color:var(--line)}
+.btn.red{background:var(--red);border-color:var(--red);color:#fff}
+.seg{display:flex;border:1px solid var(--line);border-radius:10px;overflow:hidden}
+.seg button{border:0;background:transparent;min-height:40px;padding:0 12px;font-size:14px}
+.seg button[aria-pressed=true]{background:var(--ink);color:var(--card);font-weight:600}
+.hint{font-size:13px;color:var(--mut);margin:6px 0 0}
+#sres{margin-top:8px;display:none;max-height:320px;overflow:auto;border-top:1px solid var(--line)}
+#sres h3{font-size:12px;color:var(--mut);margin:8px 0 2px;font-weight:600}
+#sres button{display:block;width:100%;text-align:left;border:0;background:transparent;padding:8px 4px;border-bottom:1px solid var(--line);min-height:44px}
+#sres small{display:block;color:var(--mut);font-size:12px}
+</style>
+<main>
+<aside id="panel">
+  <section class="sec">
+    <form class="search" id="sform">
+      <input id="q" type="search" placeholder="주소·건물명·병원명·동 이름" autocomplete="off" aria-label="검색어">
+      <button class="btn" type="submit">검색</button>
+    </form>
+    <div id="sres"></div>
+    <div class="row" style="margin-top:10px">
+      <button class="btn red" id="locBtn" type="button">현위치로 찾기</button>
+      <div class="seg" id="radSeg" role="group" aria-label="반경"></div>
+    </div>
+    <p class="hint">지도를 클릭하면 그 지점을 기준으로 반경 안의 의료기관을 찾습니다.</p>
+  </section>
+
+<style>
+.res-head{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap}
+.big{font-size:34px;line-height:1.05;font-weight:700;letter-spacing:-.02em}
+.res-sub{font-size:13px;color:var(--mut)}
+.tchips{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0 4px}
+.tchip{font-size:12px;border:1px solid var(--line);border-radius:20px;padding:2px 9px;display:inline-flex;gap:5px;align-items:center}
+.dot{width:9px;height:9px;border-radius:50%;display:inline-block;flex:none}
+.dot.h{background:var(--s1)}.dot.c{background:var(--s2)}.dot.u{background:var(--card);border:2px solid var(--s2)}.dot.d{background:var(--s3)}.dot.p{background:var(--s4)}
+.bars{display:grid;gap:3px;margin-top:8px}
+.bar{display:grid;grid-template-columns:84px minmax(0,1fr) 34px;gap:8px;align-items:center;font-size:13px;border:0;background:transparent;padding:3px 2px;text-align:left;border-radius:6px;min-height:28px}
+.bar:hover{background:var(--bg)}
+.bar .tr{height:12px;background:var(--bg);border-radius:4px;overflow:hidden}
+.bar .fl{height:100%;background:var(--s2);border-radius:0 4px 4px 0;min-width:2px}
+.bar.zero{color:var(--mut)}.bar.zero .fl{background:transparent}
+.bar.on{outline:2px solid var(--ink)}
+.bar b{text-align:right;font-weight:600;font-variant-numeric:tabular-nums}
+#lookupMsg{font-size:13px;color:var(--mut);margin-top:8px}
+#resWrap[hidden]{display:none}
+</style>
+  <section class="sec" id="resWrap" hidden>
+    <div class="res-head"><span class="big" id="resN">0</span><span id="resLbl">곳</span></div>
+    <div class="res-sub" id="resSub"></div>
+    <div class="tchips" id="resTypes"></div>
+    <h2 style="margin-top:12px">의원 진료과목별 <span class="res-sub" id="barNote">(막대를 누르면 목록이 그 과목만 보입니다)</span></h2>
+    <div class="bars" id="resBars"></div>
+    <div id="lookupMsg"></div>
+  </section>
+
+<style>
+details.sec summary{font-weight:700;font-size:14px;cursor:pointer;min-height:28px;list-style-position:inside}
+.fg{margin-top:12px}
+.fgh{display:flex;align-items:center;justify-content:space-between;font-size:13px;font-weight:700;margin-bottom:6px}
+.fgh button{border:0;background:transparent;font-size:12px;color:var(--mut);text-decoration:underline;min-height:32px}
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+.chip{border:1px solid var(--line);background:transparent;border-radius:20px;padding:0 10px;min-height:34px;font-size:13px;display:inline-flex;align-items:center;gap:6px}
+.chip[aria-pressed=true]{background:var(--ink);color:var(--card);border-color:var(--ink)}
+.chip small{opacity:.65;font-size:11px}
+.chips.sub{margin-top:6px;padding:8px;border-radius:10px;background:var(--bg)}
+</style>
+  <details class="sec" id="filters" open>
+    <summary>필터</summary>
+    <div id="typeFilters"></div>
+    <div class="fg">
+      <div class="fgh"><span>의원 진료과목</span><span><button type="button" id="gAll">모두</button><button type="button" id="gNone">해제</button></span></div>
+      <div class="chips" id="grpChips"></div>
+      <div class="chips sub" id="painChips" aria-label="통증 세부 과목"></div>
+      <p class="hint">의원명에 과목이 있으면 그 과목으로, 'OO의원'처럼 없으면 신고 과목이 하나뿐일 때 그 과목으로 분류합니다. 나머지 일반의원은 검색할 때 카카오맵에 표시된 대표 과목으로 확인합니다.</p>
+    </div>
+  </details>
+
+<style>
+.lhead{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px}
+#list{display:flex;flex-direction:column}
+.it{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 8px;text-align:left;border:0;border-top:1px solid var(--line);background:transparent;padding:9px 2px;min-height:44px}
+.it:hover{background:var(--bg)}
+.it .nm{font-weight:600;font-size:14px;display:flex;gap:6px;align-items:center;overflow:hidden}
+.it .nm span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.it .ds{font-size:13px;font-variant-numeric:tabular-nums;color:var(--mut);text-align:right}
+.it .ad{grid-column:1/-1;font-size:12px;color:var(--mut);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tag{font-size:11px;border-radius:4px;padding:1px 5px;background:var(--bg);color:var(--ink);font-weight:600;flex:none}
+#more{margin-top:8px;width:100%}
+#listWrap[hidden]{display:none}
+.foot{font-size:12px;color:var(--mut);line-height:1.6}
+</style>
+  <section class="sec" id="listWrap" hidden>
+    <div class="lhead"><h2 style="margin:0" id="listTitle">목록</h2><button class="btn ghost" id="copyBtn" type="button" style="min-height:36px;font-size:13px">목록 복사</button></div>
+    <div id="list"></div>
+    <button class="btn ghost" id="more" type="button" hidden>더 보기</button>
+  </section>
+
+  <p class="foot" id="foot">출처: 건강보험심사평가원 전국 병의원 및 약국 현황(공공누리 제1유형). 일반의원 대표 과목은 카카오맵 표시 정보를 조회 시점에만 보여 주며 저장하지 않습니다.</p>
+</aside>
+
+<style>
+#mapWrap{position:relative;min-height:0;background:var(--map)}
+#map{position:absolute;inset:0;background:var(--map)}
+#load{position:absolute;inset:0;display:grid;place-items:center;z-index:30;background:var(--map);font-size:15px;text-align:center;padding:20px}
+#load b{display:block;font-size:28px;margin-bottom:6px}
+#banner{position:absolute;left:12px;right:12px;top:12px;z-index:25;background:var(--card);border:1px solid var(--line);border-left:4px solid var(--red);border-radius:10px;padding:10px 12px;font-size:13px;display:none;max-width:560px}
+#banner button{margin-left:6px;border:0;background:transparent;text-decoration:underline;font-size:13px;color:var(--ink);min-height:28px}
+#legend{position:absolute;left:12px;bottom:12px;z-index:20;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:8px 10px;font-size:12px;display:grid;gap:3px}
+#legend span{display:flex;align-items:center;gap:6px}
+#info{position:absolute;right:12px;top:12px;width:340px;max-width:calc(100% - 24px);max-height:calc(100% - 24px);overflow:auto;z-index:26;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px;box-shadow:0 6px 24px rgba(0,0,0,.18);display:none}
+#info h3{margin:0 40px 4px 0;font-size:18px;line-height:1.25}
+#info .x{position:absolute;right:6px;top:6px;border:0;background:transparent;font-size:22px;width:40px;height:40px}
+#info dl{display:grid;grid-template-columns:72px minmax(0,1fr);gap:4px 8px;font-size:13px;margin:10px 0}
+#info dt{color:var(--mut)}#info dd{margin:0;overflow-wrap:anywhere}
+#info .links{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+#info .links a,#info .links button{font-size:13px;border:1px solid var(--line);border-radius:8px;padding:0 10px;min-height:36px;display:inline-flex;align-items:center;color:var(--ink);text-decoration:none;background:transparent}
+#info .bl button{display:block;width:100%;text-align:left;border:0;border-top:1px solid var(--line);background:transparent;padding:8px 2px;min-height:44px;font-size:14px}
+#toast{position:absolute;left:50%;bottom:20px;transform:translateX(-50%);z-index:40;background:var(--ink);color:var(--card);padding:10px 14px;border-radius:10px;font-size:14px;display:none;max-width:90%}
+/* 지도 위 표시 */
+.pt{width:11px;height:11px;border-radius:50%;border:1.5px solid #fff;box-shadow:0 0 0 1px rgba(0,0,0,.35);cursor:pointer}
+.pt.h{background:var(--s1)}.pt.c{background:var(--s2)}.pt.u{background:#fff;border:2.5px solid var(--s2);box-shadow:0 0 0 1px rgba(0,0,0,.25)}.pt.d{background:var(--s3)}.pt.p{background:var(--s4)}
+.pill{display:inline-flex;align-items:center;gap:5px;background:#fff;color:#0b0d0f;border:1.5px solid #0b0d0f;border-radius:14px;padding:2px 8px 2px 6px;font:600 12px/1.25 "Pretendard Variable",Pretendard,"Malgun Gothic",sans-serif;white-space:nowrap;box-shadow:0 1px 4px rgba(0,0,0,.25);cursor:pointer;max-width:190px}
+.pill em{font-style:normal;font-weight:500;overflow:hidden;text-overflow:ellipsis;color:#333}
+.pill.h{border-color:#257de0}.pill.c{border-color:#f47230}.pill.u{border-color:#f47230;border-style:dashed}.pill.d{border-color:#00a888}.pill.p{border-color:#66717c}
+.pill .dot.u{background:#fff}
+.pill.sel,.pt.sel{outline:3px solid var(--red);outline-offset:1px}
+.bld{display:inline-flex;align-items:center;gap:3px;background:#0b0d0f;color:#fff;border-radius:14px;padding:3px 8px;font:700 12px/1.2 "Pretendard Variable",Pretendard,sans-serif;cursor:pointer;box-shadow:0 1px 4px rgba(0,0,0,.3);white-space:nowrap}
+.bld .dot{width:8px;height:8px;border:1px solid #fff}
+.agg{border-radius:50%;background:rgba(11,13,15,.78);color:#fff;display:grid;place-items:center;text-align:center;font:700 12px/1.1 "Pretendard Variable",Pretendard,sans-serif;border:2px solid #fff;cursor:pointer;padding:2px}
+.bdot{min-width:18px;height:18px;border-radius:9px;background:#0b0d0f;color:#fff;font:700 11px/18px "Pretendard Variable",Pretendard,sans-serif;text-align:center;padding:0 4px;border:1.5px solid #fff;cursor:pointer;box-shadow:0 0 0 1px rgba(0,0,0,.3)}
+.agg small{display:block;font-weight:500;font-size:10px;opacity:.85;max-width:64px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ctr{width:18px;height:18px;border-radius:50%;background:var(--red);border:3px solid #fff;box-shadow:0 0 0 2px var(--red)}
+#map.basic{overflow:hidden;cursor:grab;touch-action:none;user-select:none}
+.bcv{position:absolute;left:0;top:0}
+.bov{position:absolute;inset:0;pointer-events:none}
+.bov>*{position:absolute;transform:translate(-50%,-50%);pointer-events:auto}
+.bzc{position:absolute;right:12px;bottom:12px;display:grid;gap:6px;z-index:5}
+.bzc button{width:44px;height:44px;border-radius:10px;border:1px solid var(--line);background:var(--card);font-size:22px;line-height:1}
+#sheetBtn{display:none}
+@media(max-width:800px){
+  main{grid-template-columns:1fr;grid-template-rows:minmax(0,1fr) auto}
+  #mapWrap{grid-row:1}
+  aside{grid-row:2;max-height:42dvh;border-right:0;border-top:1px solid var(--line);padding-top:6px}
+  aside.full{max-height:80dvh}
+  #sheetBtn{display:block;align-self:center;border:0;background:var(--line);width:64px;height:6px;border-radius:3px;margin:2px auto 4px;min-height:0;padding:0}
+  #info{top:auto;bottom:12px;max-height:60%}
+  #legend{display:none}
+  .big{font-size:28px}
+  header{padding:8px 12px}header h1{font-size:17px}header .meta{display:none}header button{min-height:32px;padding:4px 10px}
+  #banner{left:8px;right:8px;top:8px;padding:8px 10px;font-size:12px}
+}
+</style>
+<div id="mapWrap">
+  <div id="map" aria-label="지도"></div>
+  <div id="banner"></div>
+  <div id="legend">
+    <span><i class="dot h"></i>병원급</span>
+    <span><i class="dot c"></i>의원(진료과목 확인)</span>
+    <span><i class="dot u"></i>일반의원(과목 확인 전)</span>
+    <span><i class="dot d"></i>치과·한방</span>
+    <span><i class="dot p"></i>보건기관·조산원</span>
+  </div>
+  <div id="info" role="dialog" aria-label="의료기관 정보"></div>
+  <div id="toast" role="status"></div>
+  <div id="load"><div><b id="loadPct">불러오는 중</b><span id="loadMsg">전국 의료기관 데이터를 내려받고 있습니다</span></div></div>
+</div>
+</main>
+
+<style>
+#keyDlg{position:fixed;inset:0;z-index:100;background:rgba(0,0,0,.45);display:none;place-items:center;padding:16px}
+#keyDlg>div{background:var(--card);border-radius:14px;padding:18px;max-width:460px;width:100%}
+#keyDlg h2{margin:0 0 6px;font-size:18px}
+#keyDlg p{font-size:13px;color:var(--mut);margin:6px 0}
+#keyDlg input{width:100%;min-height:44px;border:1px solid var(--line);border-radius:10px;padding:0 12px;font-size:16px;background:var(--card);margin:8px 0}
+</style>
+<div id="keyDlg" role="dialog" aria-modal="true" aria-labelledby="keyTtl">
+  <div>
+    <h2 id="keyTtl">카카오 지도 키 설정</h2>
+    <p>카카오 개발자 사이트에서 발급받은 <b>JavaScript 키</b>를 붙여 넣으세요. 이 브라우저에만 저장되며, 이 지도의 웹주소가 카카오 앱의 JavaScript SDK 도메인에 등록되어 있어야 지도가 열립니다.</p>
+    <input id="keyIn" type="text" autocomplete="off" spellcheck="false" placeholder="JavaScript 키 32자리">
+    <div class="row"><button class="btn" id="keySave" type="button">저장하고 다시 열기</button><button class="btn ghost" id="keyClear" type="button">저장된 키 지우기</button><button class="btn ghost" id="keyClose" type="button">닫기</button></div>
+  </div>
+</div>
+
+<script src="config.js"></script>
+<script>
+{
+const $ = s => document.querySelector(s);
+const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+/* ---------- 분류 기준 ---------- */
+const TNAME = {A:'상급종합병원',B:'종합병원',C:'병원',D:'요양병원',E:'정신병원',F:'치과병원',G:'한방병원',H:'의원',I:'치과의원',J:'한의원',K:'보건소',L:'보건지소',M:'보건진료소',N:'보건의료원',O:'조산원'};
+const TSHORT = {A:'상급종합',B:'종합병원',C:'병원',D:'요양병원',E:'정신병원',F:'치과병원',G:'한방병원',H:'의원',I:'치과',J:'한의원',K:'보건소',L:'보건지소',M:'보건진료소',N:'보건의료원',O:'조산원'};
+const TCLS = {A:'h',B:'h',C:'h',D:'h',E:'h',F:'d',G:'d',H:'c',I:'d',J:'d',K:'p',L:'p',M:'p',N:'p',O:'p'};
+const TGROUPS = [['병원급','ABCDEFG'],['의원급','HIJ'],['보건기관·조산원','KLMNO']];
+const GROUPS = ['가정의학과','내과','소아청소년과','이비인후과','비뇨의학과','산부인과','외과','안과','피부과','성형외과','응급의학과','정신건강의학과','통증','기타','일반의원'];
+const GSHORT = {가정의학과:'가정의학',내과:'내과',소아청소년과:'소아청소년',이비인후과:'이비인후',비뇨의학과:'비뇨의학',산부인과:'산부인과',외과:'외과',안과:'안과',피부과:'피부과',성형외과:'성형외과',응급의학과:'응급의학',정신건강의학과:'정신건강',통증:'통증',기타:'기타',일반의원:'일반의원'};
+const PAIN = ['정형외과','신경외과','재활의학과','마취통증의학과','신경과','통증(과목 미표기)'];
+const PSHORT = {정형외과:'정형외과',신경외과:'신경외과',재활의학과:'재활의학',마취통증의학과:'마취통증',신경과:'신경과','통증(과목 미표기)':'통증'};
+const DIRECT = new Set(GROUPS.slice(0, 12));
+const sub2g = s => DIRECT.has(s) ? s : PAIN.includes(s) ? '통증' : '기타';
+const KW = [['정신건강의학과','정신건강의학과'],['신경정신과','정신건강의학과'],['정신과','정신건강의학과'],['소아청소년과','소아청소년과'],['소아과','소아청소년과'],['이비인후과','이비인후과'],['비뇨의학과','비뇨의학과'],['비뇨기과','비뇨의학과'],['비뇨','비뇨의학과'],['산부인과','산부인과'],['가정의학과','가정의학과'],['재활의학과','재활의학과'],['마취통증의학과','마취통증의학과'],['통증의학과','마취통증의학과'],['정형외과','정형외과'],['신경외과','신경외과'],['성형외과','성형외과'],['흉부외과','심장혈관흉부외과'],['외과','외과'],['신경과','신경과'],['응급의학과','응급의학과'],['영상의학과','영상의학과'],['진단검사의학과','진단검사의학과'],['직업환경의학과','직업환경의학과'],['예방의학과','예방의학과'],['핵의학과','핵의학과'],['병리과','병리과'],['방사선종양학과','방사선종양학과'],['결핵과','결핵과'],['내과','내과'],['피부과','피부과'],['안과','안과'],['통증','통증(과목 미표기)']];
+function specsFromText(t) {
+  let rest = t; const out = [];
+  for (const [k, s] of KW) { const p = rest.indexOf(k); if (p >= 0) { out.push([p, s]); rest = rest.split(k).join('\0'.repeat(k.length)); } }
+  out.sort((a, b) => a[0] - b[0]);
+  return [...new Set(out.map(x => x[1]))];
+}
+
+/* ---------- 상태 ---------- */
+let N = 0, T = [], LAT, LNG, NAME = [], SPEC = [], GEN = [], REG, EMD = [], META = null, DETAIL = null;
+let VIS, SD = [], SG = [], EG = [], EIDX;           // 시군구·읍면동 묶음
+const RES = new Map();                      // 일반의원 카카오 조회 결과(이번 화면에서만 사용, 저장 안 함)
+const F = {types: new Set(Object.keys(TNAME)), groups: new Set(GROUPS), pain: new Set(PAIN)};
+let E = null, C = null, RAD = 500, NEAR = [], LISTG = null, SEL = -1, shown = 0;
+const RADS = [300, 500, 1000, 2000];
+
+const specsOf = i => { if (GEN[i] === '2') { const r = RES.get(i); return r && r.specs.length ? r.specs : null; } return SPEC[i]; };
+function groupsOf(i) { if (T[i] !== 'H') return []; const s = specsOf(i); return s ? [...new Set(s.map(sub2g))] : ['일반의원']; }
+function clsOf(i) { return T[i] === 'H' && !specsOf(i) ? 'u' : TCLS[T[i]]; }
+function labelOf(i) {
+  if (T[i] !== 'H') { const s = SPEC[i]; return TSHORT[T[i]] + (s && s.length ? '·' + s[0].replace('(과목 미표기)', '') : ''); }
+  const s = specsOf(i); if (!s) return '일반의원';
+  const g = sub2g(s[0]); const base = g === '통증' ? PSHORT[s[0]] : g === '기타' ? s[0] : GSHORT[g];
+  return s.length > 1 ? base + ' 외' : base;
+}
+function visible(i) {
+  if (!F.types.has(T[i])) return false;
+  if (T[i] !== 'H') return true;
+  const s = specsOf(i);
+  if (!s) return F.groups.has('일반의원');
+  for (const x of s) { const g = sub2g(x); if (g === '통증' ? F.groups.has('통증') && F.pain.has(x) : F.groups.has(g)) return true; }
+  return false;
+}
+function recomputeVis() {
+  for (const g of SD) g.c = 0; for (const g of SG) g.c = 0; for (const g of EG) g.c = 0;
+  for (let i = 0; i < N; i++) { const v = visible(i) ? 1 : 0; VIS[i] = v; if (v) { const sg = SG[REG[i]]; sg.c++; SD[sg.sd].c++; EG[EIDX[i]].c++; } }
+}
+
+/* ---------- 공통 도구 ---------- */
+const toRad = d => d * Math.PI / 180;
+function dist(a, b, c, d) { const R = 6371000, x = toRad(c - a), y = toRad(d - b); const h = Math.sin(x / 2) ** 2 + Math.cos(toRad(a)) * Math.cos(toRad(c)) * Math.sin(y / 2) ** 2; return 2 * R * Math.asin(Math.sqrt(h)); }
+const fmtD = m => m < 1000 ? Math.round(m) + 'm' : (m / 1000).toFixed(1) + 'km';
+const fmtN = n => n.toLocaleString('ko-KR');
+let toastT;
+function toast(msg, ms = 3200) { const t = $('#toast'); t.textContent = msg; t.style.display = 'block'; clearTimeout(toastT); toastT = setTimeout(() => t.style.display = 'none', ms); }
+function box(lat, lng, w) { const dl = w / 2 / 111320, dg = w / 2 / (111320 * Math.cos(toRad(lat))); return [lat - dl, lng - dg, lat + dl, lng + dg]; }
+async function fetchText(url, onp) {
+  const r = await fetch(url); if (!r.ok) throw new Error(url + ' ' + r.status);
+  if (!r.body || !r.body.getReader) return r.text();
+  const rd = r.body.getReader(), parts = []; let n = 0;
+  for (;;) { const {done, value} = await rd.read(); if (done) break; parts.push(value); n += value.length; onp && onp(n); }
+  const b = new Uint8Array(n); let o = 0; for (const p of parts) { b.set(p, o); o += p.length; }
+  return new TextDecoder().decode(b);
+}
+const norm = s => String(s || '').replace(/\(.*?\)|\[.*?\]/g, '').replace(/[^0-9a-zA-Z가-힣]/g, '').toLowerCase();
+
+/* ---------- 지도 엔진: 카카오 ---------- */
+function centerEl() { const d = document.createElement('div'); d.className = 'ctr'; d.title = '검색 기준 위치'; return d; }
+function kakaoEngine(el) {
+  const k = kakao.maps, S = k.services;
+  const map = new k.Map(el, {center: new k.LatLng(36.3, 127.8), level: 13});
+  map.addControl(new k.ZoomControl(), k.ControlPosition.BOTTOMRIGHT);
+  const ps = new S.Places(), gc = new S.Geocoder();
+  let ovs = [], circle = null, ctr = null;
+  const timed = (fn, ms = 8000) => new Promise(res => { const t = setTimeout(() => res(null), ms); fn(v => { clearTimeout(t); res(v); }); });
+  return {
+    kind: 'kakao',
+    bounds() { const b = map.getBounds(), sw = b.getSouthWest(), ne = b.getNorthEast(); return {s: sw.getLat(), w: sw.getLng(), n: ne.getLat(), e: ne.getLng()}; },
+    onIdle(f) { k.event.addListener(map, 'idle', f); },
+    onClick(f) { k.event.addListener(map, 'click', e => f(e.latLng.getLat(), e.latLng.getLng())); },
+    draw(items) {
+      for (const o of ovs) o.setMap(null);
+      ovs = items.map(it => { const o = new k.CustomOverlay({position: new k.LatLng(it.lat, it.lng), content: it.el, xAnchor: .5, yAnchor: .5, clickable: true, zIndex: it.z || 1}); o.setMap(map); return o; });
+    },
+    fit(s, w, n, e) { map.setBounds(new k.LatLngBounds(new k.LatLng(s, w), new k.LatLng(n, e))); },
+    circle(lat, lng, r) {
+      if (circle) circle.setMap(null); if (ctr) ctr.setMap(null);
+      circle = new k.Circle({center: new k.LatLng(lat, lng), radius: r, strokeWeight: 2, strokeColor: '#e8251a', strokeOpacity: .9, strokeStyle: 'solid', fillColor: '#e8251a', fillOpacity: .07});
+      circle.setMap(map);
+      ctr = new k.CustomOverlay({position: new k.LatLng(lat, lng), content: centerEl(), xAnchor: .5, yAnchor: .5, zIndex: 50}); ctr.setMap(map);
+    },
+    async places(q) {
+      const [a, p] = await Promise.all([
+        timed(cb => gc.addressSearch(q, (d, s) => cb(s === S.Status.OK ? d : []))),
+        timed(cb => ps.keywordSearch(q, (d, s) => cb(s === S.Status.OK ? d : []), {size: 8}))]);
+      return [...(a || []).slice(0, 3).map(x => ({name: x.address_name, lat: +x.y, lng: +x.x, sub: '주소'})),
+              ...(p || []).map(x => ({name: x.place_name, lat: +x.y, lng: +x.x, sub: x.road_address_name || x.address_name}))];
+    },
+    lookup(name, lat, lng) {
+      const kw = String(name).replace(/\(.*?\)|\[.*?\]/g, '').trim() || name;
+      return timed(cb => ps.keywordSearch(kw, (d, s) => {
+        if (s !== S.Status.OK) return cb({specs: [], cat: null, ok: s === S.Status.ZERO_RESULT});
+        cb(pickHit(name, lat, lng, d.map(x => ({name: x.place_name, lat: +x.y, lng: +x.x, cat: x.category_name}))));
+      }, {location: new k.LatLng(lat, lng), radius: 400, category_group_code: 'HP8', sort: S.SortBy.DISTANCE, size: 5}));
+    }
+  };
+}
+function pickHit(name, lat, lng, cands) {
+  const n0 = norm(name), n1 = n0.replace(/의원$/, '');
+  for (const c of cands) {
+    const nc = norm(c.name), d = dist(lat, lng, c.lat, c.lng);
+    if (d < 300 && (nc === n0 || nc.includes(n1) || n0.includes(nc.replace(/의원$/, '')))) {
+      const cat = c.cat || ''; const p = cat.indexOf('병원');
+      return {specs: specsFromText(p >= 0 ? cat.slice(p + 2) : cat), cat, ok: true};
+    }
+  }
+  return {specs: [], cat: null, ok: true};
+}
+
+/* ---------- 지도 엔진: 키 없을 때 쓰는 기본 지도(배경 지도 없이 의료기관 점으로 지형 표시) ---------- */
+let MX = null, MY = null;
+function basicEngine(el) {
+  const TS = 256, css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+  let cLat = 36.3, cLng = 127.8, z = 7, W = 0, H = 0, items = [], circ = null, idleT = 0;
+  const idleFns = [], clickFns = [];
+  el.classList.add('basic');
+  const cv = document.createElement('canvas'); cv.className = 'bcv';
+  const ov = document.createElement('div'); ov.className = 'bov';
+  const ce = document.createElement('div'); ce.className = 'bov'; 
+  const zc = document.createElement('div'); zc.className = 'bzc';
+  zc.innerHTML = '<button type="button" data-zz="1" aria-label="확대">+</button><button type="button" data-zz="-1" aria-label="축소">−</button>';
+  el.append(cv, ov, ce, zc);
+  if (!MX || MX.length !== N) { MX = new Float64Array(N); MY = new Float64Array(N); for (let i = 0; i < N; i++) { const sn = Math.sin(toRad(LAT[i])); MX[i] = (LNG[i] + 180) / 360; MY[i] = .5 - Math.log((1 + sn) / (1 - sn)) / (4 * Math.PI); } }
+  const wp = (lat, lng, zz = z) => { const S = TS * 2 ** zz, sn = Math.sin(toRad(Math.max(-85, Math.min(85, lat)))); return [(lng + 180) / 360 * S, (.5 - Math.log((1 + sn) / (1 - sn)) / (4 * Math.PI)) * S]; };
+  const wl = (x, y, zz = z) => { const S = TS * 2 ** zz, n = Math.PI - 2 * Math.PI * y / S; return [180 / Math.PI * Math.atan(Math.sinh(n)), x / S * 360 - 180]; };
+  const toScr = (lat, lng) => { const [cx, cy] = wp(cLat, cLng), [x, y] = wp(lat, lng); return [x - cx + W / 2, y - cy + H / 2]; };
+  const fromScr = (sx, sy) => { const [cx, cy] = wp(cLat, cLng); return wl(cx + sx - W / 2, cy + sy - H / 2); };
+  const clampZ = v => Math.max(6, Math.min(19, v));
+  function drawBase() {
+    W = el.clientWidth; H = el.clientHeight; const dpr = window.devicePixelRatio || 1;
+    cv.width = W * dpr; cv.height = H * dpr; cv.style.width = W + 'px'; cv.style.height = H + 'px';
+    const x = cv.getContext('2d'); x.setTransform(dpr, 0, 0, dpr, 0, 0); x.clearRect(0, 0, W, H);
+    x.fillStyle = css('--base') || '#aab4bd';
+    const S = TS * 2 ** z, [cx, cy] = wp(cLat, cLng), ox = cx - W / 2, oy = cy - H / 2, r = z < 9 ? 1.3 : z < 13 ? 1.8 : 2.6;
+    for (let i = 0; i < N; i++) { const sx = MX[i] * S - ox, sy = MY[i] * S - oy; if (sx < -3 || sy < -3 || sx > W + 3 || sy > H + 3) continue; x.fillRect(sx - r / 2, sy - r / 2, r, r); }
+    if (circ) {
+      const [sx, sy] = toScr(circ.lat, circ.lng), rp = circ.r / (156543.03392 * Math.cos(toRad(circ.lat)) / 2 ** z);
+      x.beginPath(); x.arc(sx, sy, rp, 0, Math.PI * 2); x.fillStyle = 'rgba(232,37,26,.08)'; x.fill(); x.lineWidth = 2; x.strokeStyle = '#e8251a'; x.stroke();
+    }
+  }
+  function place() {
+    for (const it of items) { const [sx, sy] = toScr(it.lat, it.lng); it.el.style.left = sx + 'px'; it.el.style.top = sy + 'px'; }
+    if (circ && ce.firstChild) { const [sx, sy] = toScr(circ.lat, circ.lng); ce.firstChild.style.left = sx + 'px'; ce.firstChild.style.top = sy + 'px'; }
+  }
+  function redraw() { cv.style.transform = ov.style.transform = ce.style.transform = ''; drawBase(); place(); }
+  function idle() { clearTimeout(idleT); idleT = setTimeout(() => idleFns.forEach(f => f()), 140); }
+  function zoomAt(nz, sx, sy) { nz = clampZ(nz); const [la, ln] = fromScr(sx, sy); const [x, y] = wp(la, ln, nz); [cLat, cLng] = wl(x - (sx - W / 2), y - (sy - H / 2), nz); z = nz; redraw(); idle(); }
+  zc.addEventListener('click', e => { const b = e.target.closest('[data-zz]'); if (b) { e.stopPropagation(); zoomAt(z + +b.dataset.zz, W / 2, H / 2); } });
+  el.addEventListener('wheel', e => { e.preventDefault(); const r = el.getBoundingClientRect(); zoomAt(z + (e.deltaY < 0 ? .5 : -.5), e.clientX - r.left, e.clientY - r.top); }, {passive: false});
+  const pts = new Map(); let drag = null, moved = false, pinch = null;
+  el.addEventListener('pointerdown', e => {
+    if (e.target.closest('.bzc')) return;
+    pts.set(e.pointerId, [e.clientX, e.clientY]); moved = false;
+    if (pts.size === 1) { const [cx, cy] = wp(cLat, cLng); drag = {x: e.clientX, y: e.clientY, cx, cy}; }
+    if (pts.size === 2) { const [a, b] = [...pts.values()]; pinch = {d: Math.hypot(a[0] - b[0], a[1] - b[1]), z}; drag = null; }
+  });
+  window.addEventListener('pointermove', e => {
+    if (!pts.has(e.pointerId)) return; pts.set(e.pointerId, [e.clientX, e.clientY]);
+    if (pinch && pts.size === 2) { const [a, b] = [...pts.values()], r = el.getBoundingClientRect(); const d = Math.hypot(a[0] - b[0], a[1] - b[1]); moved = true; zoomAt(pinch.z + Math.log2(d / pinch.d), (a[0] + b[0]) / 2 - r.left, (a[1] + b[1]) / 2 - r.top); return; }
+    if (!drag) return; const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+    if (!moved && Math.hypot(dx, dy) < 4) return; moved = true;
+    cv.style.transform = ov.style.transform = ce.style.transform = `translate(${dx}px,${dy}px)`;
+  });
+  const end = e => {
+    if (!pts.has(e.pointerId)) return; pts.delete(e.pointerId);
+    if (drag && moved) { const dx = e.clientX - drag.x, dy = e.clientY - drag.y; [cLat, cLng] = wl(drag.cx - dx, drag.cy - dy); redraw(); idle(); }
+    if (pts.size < 2) pinch = null; if (!pts.size) drag = null;
+  };
+  window.addEventListener('pointerup', end); window.addEventListener('pointercancel', end);
+  el.addEventListener('click', e => {
+    if (moved) { moved = false; return; }
+    if (e.target.closest('.pt,.pill,.bld,.bdot,.agg,.bzc')) return;
+    const r = el.getBoundingClientRect(); const [la, ln] = fromScr(e.clientX - r.left, e.clientY - r.top); clickFns.forEach(f => f(la, ln));
+  });
+  new ResizeObserver(() => { redraw(); idle(); }).observe(el);
+  return {
+    kind: 'basic',
+    bounds() { const [n, w] = fromScr(0, 0), [s, e] = fromScr(W, H); return {s, w, n, e}; },
+    onIdle(f) { idleFns.push(f); },
+    onClick(f) { clickFns.push(f); },
+    draw(list) { ov.textContent = ''; items = list; for (const it of list) { it.el.style.zIndex = it.z || 1; ov.appendChild(it.el); } place(); },
+    fit(s, w, n, e) {
+      W = el.clientWidth; H = el.clientHeight; const [x1, y1] = wp(n, w, 0), [x2, y2] = wp(s, e, 0);
+      z = clampZ(Math.log2(Math.min(W / Math.max(1e-9, x2 - x1), H / Math.max(1e-9, y2 - y1))));
+      [cLat, cLng] = wl((x1 + x2) / 2, (y1 + y2) / 2, 0); redraw(); idle();
+    },
+    circle(lat, lng, r) { circ = {lat, lng, r}; ce.textContent = ''; ce.appendChild(centerEl()); redraw(); },
+    async places() { return []; },
+    lookup() { return Promise.resolve(null); }
+  };
+}
+
+/* ---------- 지도 그리기 ---------- */
+function stop(e) { e.stopPropagation(); if (e.preventDefault) e.preventDefault(); }
+function ptEl(i, mode) {
+  const c = clsOf(i); let el;
+  if (mode === 'dot') { el = document.createElement('div'); el.className = 'pt ' + c; }
+  else {
+    el = document.createElement('div'); el.className = 'pill ' + c;
+    el.innerHTML = `<i class="dot ${c}"></i>${esc(labelOf(i))}` + (mode === 'name' ? `<em>${esc(NAME[i])}</em>` : '');
+  }
+  if (i === SEL) el.classList.add('sel');
+  el.title = NAME[i] + ' · ' + labelOf(i);
+  el.addEventListener('click', e => { stop(e); showInfo(i); });
+  return el;
+}
+function bldEl(ids) {
+  const el = document.createElement('div'); el.className = 'bld';
+  const cs = [...new Set(ids.map(clsOf))].slice(0, 4);
+  el.innerHTML = cs.map(c => `<i class="dot ${c}"></i>`).join('') + `${ids.length}곳`;
+  el.title = ids.map(i => NAME[i]).slice(0, 12).join('\n');
+  el.addEventListener('click', e => { stop(e); showBuilding(ids); });
+  return el;
+}
+function aggEl(g) {
+  const el = document.createElement('div'); el.className = 'agg';
+  const k = {sd: [34, .42, 96], sg: [26, 1.5, 76], em: [24, 2.4, 64]}[g.lv];
+  const sz = Math.round(Math.min(k[2], k[0] + Math.sqrt(g.c) * k[1]));
+  el.style.width = el.style.height = sz + 'px';
+  el.innerHTML = fmtN(g.c) + (sz >= 44 ? `<small>${esc(g.lv === 'sd' ? g.label : g.label.split(' ').slice(-1)[0])}</small>` : '');
+  el.title = g.label + ' ' + fmtN(g.c) + '곳';
+  el.addEventListener('click', e => { stop(e); const w = {sd: 60000, sg: 12000, em: 3000}[g.lv]; const b = box(g.lat, g.lng, w); E.fit(b[0], b[1], b[2], b[3]); });
+  return el;
+}
+function bldDot(ids) {
+  const el = document.createElement('div'); el.className = 'bdot'; el.textContent = ids.length;
+  el.title = ids.map(i => NAME[i]).slice(0, 12).join('\n');
+  el.addEventListener('click', e => { stop(e); showBuilding(ids); });
+  return el;
+}
+let drawQ = 0;
+function render() {
+  if (!E || !VIS) return;
+  cancelAnimationFrame(drawQ);
+  drawQ = requestAnimationFrame(() => {
+    const b = E.bounds(), w = dist((b.s + b.n) / 2, b.w, (b.s + b.n) / 2, b.e);
+    const ps = (b.n - b.s) * .08, pw = (b.e - b.w) * .08, s = b.s - ps, n = b.n + ps, wl = b.w - pw, el = b.e + pw;
+    const inB = (la, ln) => la > s && la < n && ln > wl && ln < el;
+    let mode = w > 160000 ? 'sd' : w > 30000 ? 'sg' : w > 5000 ? 'em' : 'pts', items = [];
+    if (mode === 'pts') {
+      const ids = []; for (let i = 0; i < N; i++) if (VIS[i] && inB(LAT[i], LNG[i])) ids.push(i);
+      if (ids.length > 3000) mode = 'em';
+      else {
+        const by = new Map(); for (const i of ids) { const k = LAT[i].toFixed(5) + ',' + LNG[i].toFixed(5); (by.get(k) || by.set(k, []).get(k)).push(i); }
+        const pm = by.size <= 90 ? 'name' : by.size <= 220 ? 'short' : 'dot';
+        for (const g of by.values()) {
+          if (g.length === 1) items.push({lat: LAT[g[0]], lng: LNG[g[0]], el: ptEl(g[0], pm), z: g[0] === SEL ? 40 : 2});
+          else items.push({lat: LAT[g[0]], lng: LNG[g[0]], el: pm === 'dot' ? bldDot(g) : bldEl(g), z: g.includes(SEL) ? 40 : 3});
+        }
+      }
+    }
+    if (mode !== 'pts') {
+      const arr = mode === 'sd' ? SD : mode === 'sg' ? SG : EG;
+      for (const g of arr) if (g.c > 0 && inB(g.lat, g.lng)) items.push({lat: g.lat, lng: g.lng, el: aggEl(g), z: 1});
+    }
+    E.draw(items);
+  });
+}
+
+/* ---------- 반경 검색 ---------- */
+function setCenter(lat, lng, label, fit = true) {
+  C = {lat, lng, label: label || ''}; LISTG = null;
+  E.circle(lat, lng, RAD);
+  if (fit) { const b = box(lat, lng, RAD * 2.4); E.fit(b[0], b[1], b[2], b[3]); }
+  computeNear();
+  if (matchMedia('(max-width:800px)').matches) $('#panel').classList.remove('full');
+}
+function computeNear() {
+  if (!C) return;
+  const dl = RAD / 111320 * 1.05, dg = RAD / (111320 * Math.cos(toRad(C.lat))) * 1.05; NEAR = [];
+  for (let i = 0; i < N; i++) {
+    if (Math.abs(LAT[i] - C.lat) > dl || Math.abs(LNG[i] - C.lng) > dg) continue;
+    const d = dist(C.lat, C.lng, LAT[i], LNG[i]); if (d <= RAD) NEAR.push({i, d});
+  }
+  NEAR.sort((a, b) => a.d - b.d);
+  renderResults(); runLookups();
+}
+function listItems() { return NEAR.filter(x => VIS[x.i] && (!LISTG || groupsOf(x.i).includes(LISTG))); }
+function renderResults() {
+  if (!C) return;
+  $('#resWrap').hidden = false; $('#listWrap').hidden = false;
+  const items = listItems();
+  $('#resN').textContent = fmtN(items.length);
+  $('#resLbl').textContent = `곳 · 반경 ${fmtD(RAD)}`;
+  $('#resSub').textContent = (C.label ? C.label + ' 기준 · ' : '') + `필터 적용 전 ${fmtN(NEAR.length)}곳`;
+  const tc = {}; for (const x of NEAR) if (F.types.has(T[x.i])) tc[T[x.i]] = (tc[T[x.i]] || 0) + 1;
+  $('#resTypes').innerHTML = Object.keys(TNAME).filter(t => tc[t]).map(t => `<span class="tchip"><i class="dot ${TCLS[t]}"></i>${esc(TNAME[t])} <b>${tc[t]}</b></span>`).join('') || '<span class="res-sub">선택한 종별의 의료기관이 없습니다</span>';
+  const gc = {}; for (const g of GROUPS) gc[g] = 0;
+  for (const x of NEAR) if (T[x.i] === 'H') for (const g of groupsOf(x.i)) gc[g]++;
+  const mx = Math.max(1, ...Object.values(gc));
+  $('#resBars').innerHTML = GROUPS.map(g => `<button type="button" class="bar${gc[g] ? '' : ' zero'}${LISTG === g ? ' on' : ''}" data-g="${esc(g)}"><span>${esc(GSHORT[g])}</span><span class="tr"><span class="fl" style="display:block;width:${gc[g] / mx * 100}%"></span></span><b>${gc[g]}</b></button>`).join('');
+  $('#barNote').textContent = LISTG ? `(목록: ${GSHORT[LISTG]}만 · 다시 누르면 전체)` : '(막대를 누르면 목록이 그 과목만 보입니다)';
+  $('#listTitle').textContent = LISTG ? `목록 · ${GSHORT[LISTG]} ${items.length}곳` : `목록 ${fmtN(items.length)}곳`;
+  shown = 0; $('#list').innerHTML = ''; moreList();
+}
+function moreList() {
+  const items = listItems(), next = items.slice(shown, shown + 150);
+  $('#list').insertAdjacentHTML('beforeend', next.map(x => {
+    const i = x.i, c = clsOf(i);
+    return `<button type="button" class="it" data-i="${i}"><span class="nm"><i class="dot ${c}"></i><span>${esc(NAME[i])}</span><small class="tag">${esc(labelOf(i))}</small></span><span class="ds">${fmtD(x.d)}</span><span class="ad">${esc(addrOf(i) || TNAME[T[i]])}</span></button>`;
+  }).join(''));
+  shown += next.length; $('#more').hidden = shown >= items.length;
+  if (!items.length) $('#list').innerHTML = '<p class="hint">조건에 맞는 의료기관이 없습니다. 반경을 넓히거나 필터를 바꿔 보세요.</p>';
+}
+
+/* ---------- 일반의원 대표과목 실시간 확인(카카오) ---------- */
+let lookRun = 0;
+async function runLookups() {
+  const msg = $('#lookupMsg');
+  const gens = NEAR.filter(x => T[x.i] === 'H' && GEN[x.i] === '2');
+  if (!gens.length) { msg.textContent = ''; return; }
+  if (E.kind !== 'kakao') { msg.textContent = `과목이 정해지지 않은 일반의원 ${gens.length}곳은 카카오 지도를 연결하면 카카오맵에 표시된 대표 과목으로 확인됩니다.`; return; }
+  const todo = gens.filter(x => !RES.has(x.i)).map(x => x.i), run = ++lookRun;
+  let done = 0, pend = 0;
+  const upd = () => { const ok = gens.filter(x => (RES.get(x.i) || {}).specs?.length).length; msg.textContent = todo.length && done < todo.length ? `일반의원 ${gens.length}곳의 대표 과목을 카카오맵에서 확인하는 중 (${done}/${todo.length})` : `일반의원 ${gens.length}곳 중 ${ok}곳은 카카오맵 표시 과목으로 분류했고, ${gens.length - ok}곳은 확인되지 않아 '일반의원'으로 둡니다.`; };
+  upd();
+  let qi = 0;
+  const worker = async () => {
+    while (qi < todo.length && run === lookRun) {
+      const i = todo[qi++]; const r = await E.lookup(NAME[i], LAT[i], LNG[i]);
+      if (run !== lookRun) return;
+      RES.set(i, r || {specs: [], cat: null, ok: false}); done++;
+      if (++pend >= 6) { pend = 0; refreshAfterLookup(); }
+      upd();
+    }
+  };
+  await Promise.all([worker(), worker(), worker()]);
+  if (run === lookRun) { refreshAfterLookup(); upd(); }
+}
+function refreshAfterLookup() { recomputeVis(); const keep = shown; renderResults(); while (shown < keep && shown < listItems().length) moreList(); render(); if (SEL >= 0 && $('#info').style.display === 'block' && !BLD) showInfo(SEL, true); }
+
+/* ---------- 상세 정보 ---------- */
+function det(i) { if (!DETAIL) return null; const l = DETAIL[i]; if (l == null) return null; const [addr, tel, url, estb, dr, sdr, subs] = l.split('\t'); return {addr, tel, url, estb, dr, sdr, subs}; }
+function addrOf(i) { const d = det(i); return d ? d.addr : ''; }
+let BLD = null;
+function srcNote(i) {
+  if (T[i] !== 'H') return '';
+  const g = GEN[i];
+  if (g === '0') return '의원명 기준';
+  if (g === '1') return '신고 진료과목이 하나뿐이라 그 과목으로 분류';
+  const r = RES.get(i);
+  if (!r) return E.kind === 'kakao' ? '카카오맵 대표 과목 확인 중' : '일반의원 · 카카오 지도 연결 후 대표 과목 확인';
+  if (r.specs.length) return '카카오맵 표시 과목: ' + (r.cat || '').split('>').map(s => s.trim()).slice(-1)[0];
+  return '카카오맵에서 과목을 확인하지 못함 · 신고 진료과목 참고';
+}
+async function showInfo(i, quiet) {
+  SEL = i; BLD = null; const d = det(i), box_ = $('#info');
+  const subs = d && d.subs ? d.subs.split(',').filter(Boolean).map(s => { const [n, c] = s.split('*'); return c ? `${n}(전문의 ${c})` : n; }).join(', ') : '';
+  const estb = d && d.estb ? `${d.estb.slice(0, 4)}.${d.estb.slice(4, 6)}.${d.estb.slice(6, 8)}` : '';
+  const url = d && d.url ? (/^https?:\/\//i.test(d.url) ? d.url : 'http://' + d.url) : '';
+  const nm = encodeURIComponent(NAME[i]);
+  box_.innerHTML = `<button class="x" type="button" aria-label="닫기">×</button>
+    <h3>${esc(NAME[i])}</h3>
+    <div class="row"><span class="tag">${esc(TNAME[T[i]])}</span>${T[i] === 'H' ? `<span class="tag">${esc(labelOf(i))}</span>` : ''}</div>
+    ${T[i] === 'H' ? `<p class="hint">${esc(srcNote(i))}</p>` : ''}
+    <dl>
+      <dt>주소</dt><dd>${d ? esc(d.addr) : '불러오는 중'}</dd>
+      <dt>전화</dt><dd>${d ? esc(d.tel || '-') : ''}</dd>
+      <dt>개설일</dt><dd>${esc(estb || '-')}</dd>
+      <dt>의사 수</dt><dd>${d ? esc((d.dr || 0) + '명' + (d.sdr && +d.sdr ? ` (의과 전문의 ${d.sdr}명)` : '')) : ''}</dd>
+      ${subs ? `<dt>신고 과목</dt><dd>${esc(subs)}</dd>` : ''}
+      ${C ? `<dt>기준점에서</dt><dd>${fmtD(dist(C.lat, C.lng, LAT[i], LNG[i]))}</dd>` : ''}
+    </dl>
+    <div class="links">
+      <button type="button" id="nearHere">여기 기준 반경 검색</button>
+      <a href="https://map.kakao.com/link/map/${nm},${LAT[i]},${LNG[i]}" target="_blank" rel="noopener">카카오맵</a>
+      <a href="https://map.naver.com/p/search/${nm}" target="_blank" rel="noopener">네이버 지도</a>
+      ${url ? `<a href="${esc(url)}" target="_blank" rel="noopener">홈페이지</a>` : ''}
+    </div>`;
+  box_.style.display = 'block';
+  box_.querySelector('.x').onclick = closeInfo;
+  $('#nearHere').onclick = () => setCenter(LAT[i], LNG[i], NAME[i]);
+  if (!quiet) render();
+  if (T[i] === 'H' && GEN[i] === '2' && !RES.has(i) && E.kind === 'kakao') { const r = await E.lookup(NAME[i], LAT[i], LNG[i]); RES.set(i, r || {specs: [], cat: null}); refreshAfterLookup(); }
+}
+function showBuilding(ids) {
+  BLD = ids; SEL = -1; const box_ = $('#info'); const d = det(ids[0]);
+  ids = [...ids].sort((a, b) => (T[a] + NAME[a]).localeCompare(T[b] + NAME[b], 'ko'));
+  box_.innerHTML = `<button class="x" type="button" aria-label="닫기">×</button><h3>같은 건물 ${ids.length}곳</h3><p class="hint">${d ? esc(d.addr.split(',')[0]) : ''}</p>
+    <div class="bl">${ids.map(i => `<button type="button" data-i="${i}"><i class="dot ${clsOf(i)}"></i> ${esc(NAME[i])} <small class="tag">${esc(labelOf(i))}</small></button>`).join('')}</div>
+    <div class="links"><button type="button" id="nearHere">이 건물 기준 반경 검색</button></div>`;
+  box_.style.display = 'block'; box_.querySelector('.x').onclick = closeInfo;
+  box_.querySelectorAll('.bl button').forEach(b => b.onclick = () => showInfo(+b.dataset.i));
+  $('#nearHere').onclick = () => setCenter(LAT[ids[0]], LNG[ids[0]], d ? d.addr.split(',')[0] : '선택한 건물');
+}
+function closeInfo() { $('#info').style.display = 'none'; SEL = -1; BLD = null; render(); }
+function focusInst(i) { const b = box(LAT[i], LNG[i], 600); E.fit(b[0], b[1], b[2], b[3]); showInfo(i); }
+
+/* ---------- 필터 화면 ---------- */
+function buildFilters() {
+  const by = META.byType || {};
+  $('#typeFilters').innerHTML = TGROUPS.map(([g, ts]) => `<div class="fg"><div class="fgh"><span>${g}</span><span><button type="button" data-ta="${ts}">모두</button><button type="button" data-tn="${ts}">해제</button></span></div><div class="chips">${[...ts].map(t => `<button type="button" class="chip" data-t="${t}" aria-pressed="true"><i class="dot ${TCLS[t]}"></i>${esc(TNAME[t])}<small>${fmtN(by[t] || 0)}</small></button>`).join('')}</div></div>`).join('');
+  $('#grpChips').innerHTML = GROUPS.map(g => `<button type="button" class="chip" data-g="${esc(g)}" aria-pressed="true">${esc(g === '통증' ? '통증(재활·정형·신경외·마취통증·신경)' : g === '일반의원' ? '일반의원(과목 확인 전)' : g === '기타' ? '기타 전문과' : g)}</button>`).join('');
+  $('#painChips').innerHTML = PAIN.map(p => `<button type="button" class="chip" data-p="${esc(p)}" aria-pressed="true">${esc(p)}</button>`).join('');
+  syncChips();
+}
+function syncChips() {
+  document.querySelectorAll('[data-t]').forEach(b => b.setAttribute('aria-pressed', F.types.has(b.dataset.t)));
+  document.querySelectorAll('#grpChips [data-g]').forEach(b => b.setAttribute('aria-pressed', F.groups.has(b.dataset.g)));
+  document.querySelectorAll('[data-p]').forEach(b => b.setAttribute('aria-pressed', F.pain.has(b.dataset.p)));
+  $('#painChips').style.display = F.groups.has('통증') ? 'flex' : 'none';
+}
+function applyFilters() { syncChips(); recomputeVis(); render(); if (C) renderResults(); }
+
+/* ---------- 검색 ---------- */
+async function doSearch(q) {
+  q = q.trim(); const box_ = $('#sres'); if (!q) { box_.style.display = 'none'; return; }
+  const nq = norm(q), out = [];
+  const regs = []; if (nq.length >= 2) { for (const g of SG) if (norm(g.label).includes(nq)) regs.push(g); for (const g of EG) if (norm(g.label).includes(nq) && regs.length < 12) regs.push(g); }
+  const inst = []; if (nq.length >= 2) for (let i = 0; i < N && inst.length < 20; i++) if (norm(NAME[i]).includes(nq)) inst.push(i);
+  box_.style.display = 'block'; box_.innerHTML = '<p class="hint">찾는 중…</p>';
+  const pl = await E.places(q);
+  if (pl.length) out.push('<h3>장소·주소 (카카오)</h3>' + pl.map((p, k) => `<button type="button" data-pl="${k}">${esc(p.name)}<small>${esc(p.sub || '')}</small></button>`).join(''));
+  if (regs.length) out.push('<h3>지역</h3>' + regs.slice(0, 12).map((g, k) => `<button type="button" data-rg="${k}">${esc(g.label)}<small>의료기관 ${fmtN(g.n)}곳</small></button>`).join(''));
+  if (inst.length) out.push('<h3>의료기관</h3>' + inst.map(i => `<button type="button" data-in="${i}">${esc(NAME[i])}<small>${esc(TNAME[T[i]])} · ${esc(addrOf(i) || SG[REG[i]].label)}</small></button>`).join(''));
+  box_.innerHTML = out.join('') || `<p class="hint">검색 결과가 없습니다.${E.kind !== 'kakao' ? ' 주소·건물명 검색은 카카오 지도를 연결하면 쓸 수 있습니다. 지금은 병원명과 시군구·동 이름으로 찾을 수 있습니다.' : ''}</p>`;
+  box_.querySelectorAll('[data-pl]').forEach(b => b.onclick = () => { const p = pl[+b.dataset.pl]; box_.style.display = 'none'; setCenter(p.lat, p.lng, p.name); });
+  box_.querySelectorAll('[data-rg]').forEach(b => b.onclick = () => { const g = regs[+b.dataset.rg]; box_.style.display = 'none'; const bb = box(g.lat, g.lng, g.lv === 'sg' ? 12000 : 2500); E.fit(bb[0], bb[1], bb[2], bb[3]); });
+  box_.querySelectorAll('[data-in]').forEach(b => b.onclick = () => { box_.style.display = 'none'; focusInst(+b.dataset.in); });
+}
+
+/* ---------- 데이터 불러오기 ---------- */
+async function loadData() {
+  META = JSON.parse(await fetchText('data/meta.json'));
+  const total = 5.4e6;
+  const txt = await fetchText('data/core.tsv', n => { $('#loadPct').textContent = Math.min(99, Math.round(n / total * 100)) + '%'; $('#loadMsg').textContent = `전국 의료기관 데이터 ${(n / 1048576).toFixed(1)}MB 받는 중`; });
+  const lines = txt.split('\n'); N = lines.length;
+  LAT = new Float64Array(N); LNG = new Float64Array(N); REG = new Int32Array(N); EIDX = new Int32Array(N); VIS = new Uint8Array(N);
+  SG = META.regions.map(l => ({label: l, lat: 0, lng: 0, n: 0, c: 0, lv: 'sg'}));
+  const em = new Map();
+  for (let i = 0; i < N; i++) {
+    const f = lines[i].split('\t');
+    T[i] = f[0]; LAT[i] = +f[1]; LNG[i] = +f[2]; NAME[i] = f[3]; SPEC[i] = f[4] ? f[4].split('|') : null; GEN[i] = f[5]; REG[i] = +f[6]; EMD[i] = f[7] || '';
+    const s = SG[REG[i]]; s.lat += LAT[i]; s.lng += LNG[i]; s.n++;
+    const key = REG[i] + '|' + EMD[i]; let e = em.get(key);
+    if (e === undefined) { e = EG.length; em.set(key, e); EG.push({label: (s.label + ' ' + EMD[i]).trim(), lat: 0, lng: 0, n: 0, c: 0, lv: 'em'}); }
+    EIDX[i] = e; const g = EG[e]; g.lat += LAT[i]; g.lng += LNG[i]; g.n++;
+  }
+  const sdm = new Map();
+  for (const g of SG) { let nm = g.label.split(' ')[0]; if (nm === '광주' || nm === '전남') nm = '전남광주'; let k = sdm.get(nm); if (k === undefined) { k = SD.length; sdm.set(nm, k); SD.push({label: nm, lat: 0, lng: 0, n: 0, c: 0, lv: 'sd'}); } g.sd = k; const d = SD[k]; d.lat += g.lat; d.lng += g.lng; d.n += g.n; }
+  for (const g of [...SD, ...SG, ...EG]) if (g.n) { g.lat /= g.n; g.lng /= g.n; }
+  $('#hdrMeta').textContent = `${META.baseDate} 기준 · 전국 ${fmtN(N)}곳 · ${META.source}`;
+  $('#foot').textContent = `출처: ${META.source}, ${META.baseDate} 기준(공공누리 제1유형). 데이터 생성 ${META.built}. 일반의원 대표 과목은 카카오맵 표시 정보를 조회할 때만 보여 주며 저장하지 않습니다.`;
+  fetchText('data/detail.tsv').then(t => { DETAIL = t.split('\n'); if (C) { const k = shown; renderResults(); while (shown < k) moreList(); } }).catch(() => toast('상세정보를 불러오지 못했습니다'));
+}
+
+/* ---------- 지도 엔진 고르기 ---------- */
+function loadScript(src) { return new Promise((res, rej) => { const s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = rej; document.head.appendChild(s); }); }
+function getKey() { let k = (window.KAKAO_JS_KEY || '').trim(); if (!k) { try { k = localStorage.getItem('kakaoJsKey') || ''; } catch (e) {} } return k; }
+async function startEngine() {
+  const key = getKey(); let why = '';
+  if (key) {
+    try {
+      await Promise.race([loadScript('https://dapi.kakao.com/v2/maps/sdk.js?appkey=' + encodeURIComponent(key) + '&autoload=false&libraries=services'), new Promise((_, r) => setTimeout(() => r(new Error('timeout')), 9000))]);
+      await new Promise((res, rej) => { const t = setTimeout(() => rej(new Error('load')), 9000); kakao.maps.load(() => { clearTimeout(t); res(); }); });
+      return () => kakaoEngine($('#map'));
+    } catch (e) { why = '카카오 지도를 열지 못했습니다. 이 웹주소가 카카오 앱의 JavaScript SDK 도메인에 등록되어 있는지, [카카오맵] 사용 설정이 켜져 있는지 확인해 주세요.'; }
+  } else why = '카카오 지도 키가 아직 없어 배경 지도 없이 의료기관 점만 표시합니다. 주소·건물명 검색과 일반의원 대표 과목 확인은 키를 넣으면 켜집니다.';
+  const bn = $('#banner'); bn.innerHTML = esc(why) + '<button type="button" id="bnKey">키 설정</button><button type="button" id="bnX">닫기</button>'; bn.style.display = 'block';
+  $('#bnKey').onclick = openKey; $('#bnX').onclick = () => bn.style.display = 'none';
+  return () => basicEngine($('#map'));
+}
+
+/* ---------- 키 입력 창 ---------- */
+function openKey() { $('#keyIn').value = getKey(); $('#keyDlg').style.display = 'grid'; $('#keyIn').focus(); }
+$('#keyBtn').onclick = openKey;
+$('#keyClose').onclick = () => $('#keyDlg').style.display = 'none';
+$('#keySave').onclick = () => { const v = $('#keyIn').value.trim(); if (!/^[0-9a-f]{32}$/i.test(v)) { toast('JavaScript 키는 영문·숫자 32자리입니다'); return; } try { localStorage.setItem('kakaoJsKey', v); location.reload(); } catch (e) { toast('이 브라우저에서는 키를 저장할 수 없습니다. config.js에 넣어 주세요'); } };
+$('#keyClear').onclick = () => { try { localStorage.removeItem('kakaoJsKey'); } catch (e) {} toast('저장된 키를 지웠습니다'); };
+
+/* ---------- 이벤트 ---------- */
+$('#radSeg').innerHTML = RADS.map(r => `<button type="button" data-r="${r}" aria-pressed="${r === RAD}">${fmtD(r)}</button>`).join('');
+$('#radSeg').addEventListener('click', e => { const b = e.target.closest('[data-r]'); if (!b) return; RAD = +b.dataset.r; document.querySelectorAll('#radSeg button').forEach(x => x.setAttribute('aria-pressed', x === b)); if (C) setCenter(C.lat, C.lng, C.label); });
+$('#sform').addEventListener('submit', e => { e.preventDefault(); doSearch($('#q').value); });
+$('#locBtn').onclick = () => {
+  if (!navigator.geolocation) { toast('이 브라우저는 위치 확인을 지원하지 않습니다'); return; }
+  toast('현재 위치를 확인하는 중입니다', 6000);
+  navigator.geolocation.getCurrentPosition(p => { $('#toast').style.display = 'none'; setCenter(p.coords.latitude, p.coords.longitude, '현위치'); },
+    () => toast('위치를 가져오지 못했습니다. 브라우저 위치 권한을 허용했는지 확인해 주세요(https 주소에서만 동작)'), {enableHighAccuracy: true, timeout: 10000, maximumAge: 60000});
+};
+document.addEventListener('click', e => {
+  const t = e.target.closest('[data-t]'); if (t) { const v = t.dataset.t; F.types.has(v) ? F.types.delete(v) : F.types.add(v); applyFilters(); return; }
+  const ta = e.target.closest('[data-ta]'); if (ta) { [...ta.dataset.ta].forEach(v => F.types.add(v)); applyFilters(); return; }
+  const tn = e.target.closest('[data-tn]'); if (tn) { [...tn.dataset.tn].forEach(v => F.types.delete(v)); applyFilters(); return; }
+  const g = e.target.closest('#grpChips [data-g]'); if (g) { const v = g.dataset.g; F.groups.has(v) ? F.groups.delete(v) : F.groups.add(v); applyFilters(); return; }
+  const p = e.target.closest('[data-p]'); if (p) { const v = p.dataset.p; F.pain.has(v) ? F.pain.delete(v) : F.pain.add(v); applyFilters(); return; }
+  const bar = e.target.closest('.bar'); if (bar) { LISTG = LISTG === bar.dataset.g ? null : bar.dataset.g; renderResults(); return; }
+  const it = e.target.closest('.it'); if (it) { focusInst(+it.dataset.i); return; }
+});
+$('#gAll').onclick = () => { GROUPS.forEach(g => F.groups.add(g)); PAIN.forEach(p => F.pain.add(p)); applyFilters(); };
+$('#gNone').onclick = () => { F.groups.clear(); applyFilters(); };
+$('#more').onclick = moreList;
+$('#copyBtn').onclick = async () => {
+  const rows = [['기관명', '종별', '진료과목', '거리(m)', '주소', '전화'].join('\t'), ...listItems().map(x => [NAME[x.i], TNAME[T[x.i]], T[x.i] === 'H' ? labelOf(x.i) : '', Math.round(x.d), addrOf(x.i), (det(x.i) || {}).tel || ''].join('\t'))];
+  try { await navigator.clipboard.writeText(rows.join('\n')); toast(`${rows.length - 1}곳을 복사했습니다. 엑셀에 붙여 넣으세요`); } catch (e) { toast('복사하지 못했습니다'); }
+};
+const panel = $('#panel'); const sb = document.createElement('button'); sb.id = 'sheetBtn'; sb.type = 'button'; sb.setAttribute('aria-label', '패널 크게/작게'); sb.onclick = () => panel.classList.toggle('full'); panel.prepend(sb);
+
+/* ---------- 시작 ---------- */
+(async () => {
+  try {
+    const [, mk] = await Promise.all([loadData(), startEngine()]);
+    E = mk(); buildFilters(); recomputeVis();
+    E.onIdle(render); E.onClick((la, ln) => { $('#sres').style.display = 'none'; setCenter(la, ln, '선택한 위치', false); });
+    $('#load').style.display = 'none'; render();
+  } catch (e) {
+    $('#loadPct').textContent = '불러오지 못했습니다'; $('#loadMsg').textContent = String(e.message || e);
+  }
+})();
+}
+</script>
+</body>
+</html>
