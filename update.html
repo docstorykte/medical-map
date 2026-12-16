@@ -1,0 +1,303 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>병의원 지도 데이터 갱신</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/pretendard@1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#d5dbe0,#16191c);--card:light-dark(#fff,#1f2428);--ink:light-dark(#0b0d0f,#eef1f3);--mut:light-dark(#4b5560,#9ba6b0);--line:light-dark(#b8c1c9,#323940);--red:#e8251a;--ok:light-dark(#0a7d4f,#3fcf8e)}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.55 "Pretendard Variable",Pretendard,"Malgun Gothic",system-ui,sans-serif}
+button,input{font:inherit;color:inherit}
+:focus-visible{outline:2px solid var(--red);outline-offset:2px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+header{background:var(--ink);color:var(--bg);padding:12px 16px;display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+header h1{margin:0;font-size:20px;line-height:1.1}
+header a{color:inherit;font-size:13px;opacity:.8;margin-left:auto}
+main{max-width:780px;margin:0 auto;padding:16px;display:grid;gap:14px}
+.sec{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px}
+.sec h2{margin:0 0 10px;font-size:16px}
+.big{font-size:30px;font-weight:700;line-height:1.1;letter-spacing:-.02em}
+.mut{color:var(--mut);font-size:13px}
+label.f{display:block;font-weight:600;font-size:14px;margin:12px 0 4px}
+input[type=password],input[type=text]{width:100%;min-height:44px;border:1px solid var(--line);border-radius:10px;padding:0 12px;background:var(--card);font-size:16px}
+.chk{display:flex;gap:6px;align-items:center;font-size:13px;color:var(--mut);margin-top:4px}
+.row{display:flex;gap:8px;flex-wrap:wrap;margin-top:14px}
+.btn{min-height:44px;border-radius:10px;border:1px solid var(--ink);background:var(--ink);color:var(--card);padding:0 16px;font-weight:600;cursor:pointer}
+.btn.ghost{background:transparent;color:var(--ink);border-color:var(--line)}
+.btn:disabled{opacity:.45;cursor:default}
+.bar{height:12px;background:var(--bg);border-radius:6px;overflow:hidden;margin:10px 0 6px}
+.bar span{display:block;height:100%;width:0;background:var(--red);border-radius:6px;transition:width .3s}
+#step{font-weight:600}
+#log{background:var(--bg);border-radius:8px;padding:10px;font:12px/1.5 ui-monospace,Consolas,monospace;max-height:280px;overflow:auto;white-space:pre-wrap;margin:8px 0 0}
+#result{font-weight:600}
+#result.ok{color:var(--ok)}#result.err{color:var(--red)}
+ol{margin:6px 0 0;padding-left:20px}li{margin:3px 0}
+</style>
+</head>
+<body>
+<header><h1>병의원 지도 · 데이터 갱신</h1><a href="./">지도로 돌아가기</a></header>
+<main>
+  <section class="sec">
+    <h2>지금 지도에 올라간 데이터</h2>
+    <div class="big" id="curDate">확인 중</div>
+    <div class="mut" id="curInfo"></div>
+  </section>
+
+  <section class="sec">
+    <h2>갱신하기</h2>
+    <p class="mut" style="margin:0">이 PC(국내)에서 심평원 Open API로 전국 의료기관을 새로 받아 지도 데이터를 만들고, GitHub에 바로 올립니다. 호출은 약 850건이고, 몇 분에서 수십 분 걸릴 수 있습니다. 끝날 때까지 이 창을 닫지 마세요.</p>
+    <label class="f" for="kHira">공공데이터포털 일반 인증키</label>
+    <input id="kHira" type="password" autocomplete="off" spellcheck="false" placeholder="마이페이지 → 활용신청 현황 → 병원정보서비스의 일반 인증키">
+    <label class="chk"><input type="checkbox" id="sHira">이 브라우저에 저장</label>
+    <label class="f" for="kGh">GitHub 토큰 (이 저장소 전용, Contents 읽기·쓰기)</label>
+    <input id="kGh" type="password" autocomplete="off" spellcheck="false" placeholder="github_pat_로 시작하는 토큰">
+    <label class="chk"><input type="checkbox" id="sGh">이 브라우저에 저장</label>
+    <label class="f" for="repo">GitHub 저장소</label>
+    <input id="repo" type="text" autocomplete="off" spellcheck="false" placeholder="아이디/저장소이름">
+    <div class="row">
+      <button class="btn" id="start" type="button">갱신 시작</button>
+      <button class="btn ghost" id="stop" type="button" disabled>중단</button>
+      <button class="btn ghost" id="forget" type="button">저장된 키 지우기</button>
+    </div>
+    <p class="mut">키와 토큰은 이 브라우저 안에만 저장되며, 인증키는 공공데이터포털에만, 토큰은 GitHub에만 전송됩니다.</p>
+  </section>
+
+  <section class="sec">
+    <h2>진행 상황</h2>
+    <div id="step">대기 중</div>
+    <div class="bar"><span id="pbar"></span></div>
+    <div id="result"></div>
+    <pre id="log"></pre>
+  </section>
+
+  <section class="sec">
+    <h2>안전장치</h2>
+    <ol class="mut">
+      <li>먼저 GitHub 토큰으로 올리기 권한이 있는지 확인한 뒤에 데이터를 받습니다.</li>
+      <li>받은 건수가 심평원이 알려 준 전체의 97%보다 적거나, 지금 데이터보다 10% 넘게 줄면 올리지 않고 멈춥니다.</li>
+      <li>심평원 서버 일시 오류는 20초~2분 간격으로 최대 6번 다시 시도합니다.</li>
+      <li>올린 뒤 1~2분이면 지도에 반영됩니다. 이전 데이터는 GitHub 변경 기록에 남습니다.</li>
+    </ol>
+  </section>
+</main>
+
+<script>
+{
+const $ = s => document.querySelector(s);
+const API = window.__TEST_API || 'https://apis.data.go.kr/B551182/hospInfoServicev2/getHospBasisList';
+const GH = window.__TEST_GH || 'https://api.github.com';
+const SCALE = window.__TEST_FAST ? 0 : 1;
+const MED_CODES = [['01','내과'],['02','신경과'],['03','정신건강의학과'],['04','외과'],['05','정형외과'],['06','신경외과'],['07','심장혈관흉부외과'],['08','성형외과'],['09','마취통증의학과'],['10','산부인과'],['11','소아청소년과'],['12','안과'],['13','이비인후과'],['14','피부과'],['15','비뇨의학과'],['16','영상의학과'],['17','방사선종양학과'],['18','병리과'],['19','진단검사의학과'],['20','결핵과'],['21','재활의학과'],['22','핵의학과'],['23','가정의학과'],['24','응급의학과'],['25','직업환경의학과'],['26','예방의학과']];
+const TYPE_CODE = {'상급종합':'A','종합병원':'B','병원':'C','요양병원':'D','정신병원':'E','치과병원':'F','한방병원':'G','의원':'H','치과의원':'I','한의원':'J','보건소':'K','보건지소':'L','보건진료소':'M','보건의료원':'N','조산원':'O'};
+const KW = [['정신건강의학과','정신건강의학과'],['신경정신과','정신건강의학과'],['정신과','정신건강의학과'],['소아청소년과','소아청소년과'],['소아과','소아청소년과'],['이비인후과','이비인후과'],['비뇨의학과','비뇨의학과'],['비뇨기과','비뇨의학과'],['비뇨','비뇨의학과'],['산부인과','산부인과'],['가정의학과','가정의학과'],['재활의학과','재활의학과'],['마취통증의학과','마취통증의학과'],['통증의학과','마취통증의학과'],['정형외과','정형외과'],['신경외과','신경외과'],['성형외과','성형외과'],['흉부외과','심장혈관흉부외과'],['외과','외과'],['신경과','신경과'],['응급의학과','응급의학과'],['영상의학과','영상의학과'],['진단검사의학과','진단검사의학과'],['직업환경의학과','직업환경의학과'],['예방의학과','예방의학과'],['핵의학과','핵의학과'],['병리과','병리과'],['방사선종양학과','방사선종양학과'],['결핵과','결핵과'],['내과','내과'],['피부과','피부과'],['안과','안과'],['통증','통증(과목 미표기)']];
+const MED = new Set(KW.map(x => x[1]));
+const RETRY = new Set(['01','1','02','2','04','4','05','5','99']), NODATA = new Set(['03','3']), OKC = new Set(['00','0','0000']);
+const WAITS = [20, 40, 60, 90, 120];
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const pad = n => String(n).padStart(2, '0');
+let calls = 0, ROWS = 300, stopFlag = false;
+
+class ApiError extends Error { constructor(code, msg) { super(`공공데이터포털 오류 코드 ${code}: ${msg}`); this.code = code; } }
+class NetError extends Error {}
+class Stop extends Error {}
+
+function log(m) { const el = $('#log'); const d = new Date(); el.textContent += `[${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}] ${m}\n`; el.scrollTop = el.scrollHeight; }
+function step(m, frac) { $('#step').textContent = m; if (frac != null) $('#pbar').style.width = Math.round(Math.min(1, frac) * 100) + '%'; }
+const store = {get: k => { try { return localStorage.getItem(k) || ''; } catch (e) { return ''; } }, set: (k, v) => { try { v ? localStorage.setItem(k, v) : localStorage.removeItem(k); } catch (e) {} }};
+
+/* ---------- 심평원 API ---------- */
+async function call(key, params, timeout = 45000) {
+  const qs = new URLSearchParams({serviceKey: key, ...params}).toString();
+  let nNet = 0, nApi = 0;
+  for (;;) {
+    if (stopFlag) throw new Stop('중단했습니다');
+    const ac = new AbortController(), tm = setTimeout(() => ac.abort(), timeout);
+    try {
+      calls++;
+      const r = await fetch(API + '?' + qs, {signal: ac.signal, cache: 'no-store'});
+      const txt = await r.text(); clearTimeout(tm);
+      const doc = new DOMParser().parseFromString(txt, 'application/xml');
+      if (doc.getElementsByTagName('parsererror').length) throw new NetError('XML이 아닌 응답: ' + txt.slice(0, 150));
+      const tx = n => (doc.getElementsByTagName(n)[0]?.textContent || '').trim();
+      const code = tx('resultCode') || tx('returnReasonCode');
+      if (NODATA.has(code)) return {items: [], total: 0};
+      if (!OKC.has(code)) throw new ApiError(code, (tx('resultMsg') || tx('errMsg') || tx('returnAuthMsg') || txt.slice(0, 150)).slice(0, 200));
+      const items = [...doc.getElementsByTagName('item')].map(it => { const o = {}; for (const c of it.children) o[c.tagName] = (c.textContent || '').trim(); return o; });
+      return {items, total: +(tx('totalCount') || 0)};
+    } catch (e) {
+      clearTimeout(tm);
+      if (e instanceof Stop || stopFlag) throw new Stop('중단했습니다');
+      if (e instanceof ApiError) {
+        if (!RETRY.has(e.code)) throw e;
+        if (++nApi >= 6) throw e;
+        const w = WAITS[Math.min(nApi - 1, WAITS.length - 1)];
+        log(`  심평원 서버 일시 오류(코드 ${e.code}) ${nApi}/6 - ${w}초 뒤 다시 시도`);
+        await sleep(w * 1000 * SCALE);
+      } else {
+        const msg = e.name === 'AbortError' ? '시간 초과' : e.message;
+        log(`  응답 실패 ${++nNet}/3: ${msg}`);
+        if (nNet >= 3) throw new NetError(msg);
+        await sleep(5000 * nNet * SCALE);
+      }
+    }
+  }
+}
+async function fetchAll(key, extra, label, onPage) {
+  let rows = ROWS, out = [], total = null, page = 1;
+  for (;;) {
+    let res;
+    try { res = await call(key, {pageNo: page, numOfRows: rows, ...extra}); }
+    catch (e) {
+      const half = Math.floor(rows / 2);
+      if (e instanceof NetError && half >= 50 && out.length % half === 0) { rows = ROWS = half; page = out.length / rows + 1; log(`  [${label}] 응답이 없어 한 번에 받는 건수를 ${rows}건으로 줄입니다`); continue; }
+      throw e;
+    }
+    if (total === null) { total = res.total; if (res.items.length && res.items.length < rows && res.items.length < total) rows = res.items.length; }
+    if (!res.items.length) break;
+    for (const it of res.items) out.push(it);
+    onPage && onPage(out.length, total);
+    if (out.length >= total) break;
+    page = out.length % rows === 0 ? out.length / rows + 1 : page + 1;
+    await sleep(80 * SCALE);
+  }
+  return {items: out, total: total || 0};
+}
+
+/* ---------- 지도 데이터 만들기 (update/build_data.py 와 같은 규칙) ---------- */
+function nameSpecs(n) {
+  let rest = n; const out = [];
+  for (const [k, s] of KW) { const p = rest.indexOf(k); if (p >= 0) { out.push([p, s]); rest = rest.split(k).join('\0'.repeat(k.length)); } }
+  out.sort((a, b) => a[0] - b[0]);
+  return [...new Set(out.map(x => x[1]))];
+}
+const clean = v => String(v ?? '').replace(/\t/g, ' ').replace(/\n/g, ' ').trim();
+function build(items, subj) {
+  const regions = [], ridx = new Map(), core = [], detail = [], cnt = {}; let skipped = 0;
+  for (const h of items) {
+    const t = TYPE_CODE[h.clCdNm], lng = parseFloat(h.XPos), lat = parseFloat(h.YPos);
+    if (t === undefined || !isFinite(lat) || !isFinite(lng) || !(lat > 33 && lat < 39 && lng > 124 && lng < 132)) { skipped++; continue; }
+    const rk = h.sgguCd || '0';
+    if (!ridx.has(rk)) {
+      ridx.set(rk, regions.length); const sido = h.sidoCdNm || '', sg = h.sgguCdNm || '';
+      regions.push(sg.startsWith(sido) ? (sido + ' ' + sg.slice(sido.length)).trim() : (sido + ' ' + sg).trim());
+    }
+    const subs = subj.get(h.ykiho) || [];
+    let spec = '', g = '';
+    if ('ABCDEH'.includes(t)) {
+      const sp = nameSpecs(h.yadmNm || '');
+      if (sp.length) { spec = sp.join('|'); g = t === 'H' ? '0' : ''; }
+      else if (t === 'H') { const med = subs.filter(s => MED.has(s)); if (med.length === 1) { spec = med[0]; g = '1'; } else g = '2'; }
+    }
+    core.push([t, lat.toFixed(6), lng.toFixed(6), clean(h.yadmNm), spec, g, String(ridx.get(rk)), clean(h.emdongNm)].join('\t'));
+    detail.push([clean(h.addr), clean(h.telno), clean(h.hospUrl), clean((h.estbDd || '').slice(0, 8)).replace(/-/g, ''), String(h.drTotCnt || ''), String(h.mdeptSdrCnt || ''), 'IJ'.includes(t) ? '' : subs.join(',')].join('\t'));
+    cnt[t] = (cnt[t] || 0) + 1;
+  }
+  const d = new Date(), baseDate = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+  const meta = {baseDate, source: '건강보험심사평가원 병원정보서비스 Open API', built: `${baseDate} ${pad(d.getHours())}:${pad(d.getMinutes())}`, count: core.length, byType: cnt, regions, skipped};
+  return {core: core.join('\n'), detail: detail.join('\n'), meta: JSON.stringify(meta), count: core.length, skipped, baseDate};
+}
+
+/* ---------- GitHub에 올리기 ---------- */
+async function gh(token, method, path, body) {
+  const headers = {'Authorization': 'Bearer ' + token, 'Accept': 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28'};
+  if (body) headers['Content-Type'] = 'application/json';
+  const r = await fetch(GH + path, {method, headers, body: body ? JSON.stringify(body) : undefined, cache: 'no-store'});
+  const t = await r.text(); let j = null; try { j = JSON.parse(t); } catch (e) {}
+  if (!r.ok) {
+    const hint = r.status === 401 ? ' (토큰이 틀렸거나 만료됨)' : r.status === 403 || r.status === 404 ? ' (토큰에 이 저장소의 Contents 읽기·쓰기 권한이 있는지 확인)' : '';
+    throw new Error(`GitHub ${r.status}: ${(j && j.message) || t.slice(0, 120)}${hint}`);
+  }
+  return j;
+}
+async function ghPreflight(token, repo) {
+  const info = await gh(token, 'GET', `/repos/${repo}`);
+  const branch = info.default_branch || 'main';
+  await gh(token, 'GET', `/repos/${repo}/git/ref/heads/${branch}`);
+  await gh(token, 'POST', `/repos/${repo}/git/blobs`, {content: 'permission check', encoding: 'utf-8'});
+  return branch;
+}
+async function commitFiles(token, repo, branch, files, message) {
+  const ref = await gh(token, 'GET', `/repos/${repo}/git/ref/heads/${branch}`);
+  const base = ref.object.sha;
+  const cm = await gh(token, 'GET', `/repos/${repo}/git/commits/${base}`);
+  const tree = [];
+  for (const [path, content] of files) { const b = await gh(token, 'POST', `/repos/${repo}/git/blobs`, {content, encoding: 'utf-8'}); tree.push({path, mode: '100644', type: 'blob', sha: b.sha}); log(`  ${path} 올림 (${(content.length / 1048576).toFixed(1)}MB)`); }
+  const nt = await gh(token, 'POST', `/repos/${repo}/git/trees`, {base_tree: cm.tree.sha, tree});
+  const nc = await gh(token, 'POST', `/repos/${repo}/git/commits`, {message, tree: nt.sha, parents: [base]});
+  await gh(token, 'PATCH', `/repos/${repo}/git/refs/heads/${branch}`, {sha: nc.sha});
+  return nc.sha;
+}
+
+/* ---------- 실행 ---------- */
+let CUR = null;
+async function loadCurrent() {
+  try { CUR = await (await fetch('data/meta.json', {cache: 'no-store'})).json(); $('#curDate').textContent = CUR.baseDate + ' 기준'; $('#curInfo').textContent = `전국 ${CUR.count.toLocaleString('ko-KR')}곳 · ${CUR.source} · 생성 ${CUR.built}`; }
+  catch (e) { $('#curDate').textContent = '확인 실패'; $('#curInfo').textContent = '지금 데이터 정보를 읽지 못했습니다.'; }
+}
+function setBusy(b) { $('#start').disabled = b; $('#stop').disabled = !b; $('#forget').disabled = b; }
+function finish(ok, msg) { const r = $('#result'); r.className = ok ? 'ok' : 'err'; r.textContent = msg; setBusy(false); step(ok ? '완료' : '멈춤', ok ? 1 : null); }
+
+async function run() {
+  const key = $('#kHira').value.trim(), token = $('#kGh').value.trim(), repo = $('#repo').value.trim().replace(/^https?:\/\/github\.com\//, '').replace(/\/$/, '');
+  if (!key) return finish(false, '공공데이터포털 일반 인증키를 넣어 주세요.');
+  if (!token) return finish(false, 'GitHub 토큰을 넣어 주세요.');
+  if (!/^[\w.-]+\/[\w.-]+$/.test(repo)) return finish(false, 'GitHub 저장소를 "아이디/저장소이름" 형식으로 넣어 주세요.');
+  store.set('hiraKey', $('#sHira').checked ? key : ''); store.set('ghToken', $('#sGh').checked ? token : ''); store.set('ghRepo', repo);
+  stopFlag = false; calls = 0; ROWS = 300; setBusy(true); $('#result').textContent = ''; $('#log').textContent = '';
+  const t0 = Date.now();
+  try {
+    step('1/5 GitHub 권한 확인', .01);
+    const branch = await ghPreflight(token, repo);
+    log(`GitHub ${repo} (${branch}) 올리기 권한 확인`);
+
+    step('2/5 심평원 접속 확인', .02);
+    const probe = await call(key, {pageNo: 1, numOfRows: 1}, 30000);
+    log(`심평원 접속 정상 - 전체 ${probe.total.toLocaleString('ko-KR')}곳`);
+
+    step('3/5 전국 기본 목록 받는 중', .03);
+    const base = await fetchAll(key, {}, '기본 목록', (n, tot) => step(`3/5 전국 기본 목록 받는 중 ${n.toLocaleString('ko-KR')}/${tot.toLocaleString('ko-KR')}`, .03 + .32 * n / Math.max(1, tot)));
+    log(`기본 목록 ${base.items.length.toLocaleString('ko-KR')}/${base.total.toLocaleString('ko-KR')}건`);
+    if (!base.items.length || !('yadmNm' in base.items[0]) || !('XPos' in base.items[0])) throw new Error('응답 형식이 예상과 다릅니다.');
+    if (base.items.length < base.total * .97) throw new Error('전체 건수의 97%를 받지 못해 멈춥니다. 기존 데이터는 그대로입니다.');
+    if (CUR && base.items.length < CUR.count * .9) throw new Error(`지금 데이터(${CUR.count.toLocaleString('ko-KR')}곳)보다 10% 넘게 적어 멈춥니다. 기존 데이터는 그대로입니다.`);
+
+    const subj = new Map();
+    for (let k = 0; k < MED_CODES.length; k++) {
+      const [code, name] = MED_CODES[k];
+      const lst = await fetchAll(key, {dgsbjtCd: code}, name, (n, tot) => step(`4/5 진료과목별 목록 받는 중 · ${name} ${n.toLocaleString('ko-KR')}/${tot.toLocaleString('ko-KR')}`, .35 + .58 * (k + n / Math.max(1, tot)) / MED_CODES.length));
+      for (const it of lst.items) { const a = subj.get(it.ykiho); a ? a.push(name) : subj.set(it.ykiho, [name]); }
+      log(`  ${name}: ${lst.items.length.toLocaleString('ko-KR')}/${lst.total.toLocaleString('ko-KR')}`);
+    }
+
+    step('5/5 지도 데이터 만들고 GitHub에 올리는 중', .94);
+    const out = build(base.items, subj);
+    log(`지도 데이터 ${out.count.toLocaleString('ko-KR')}곳 생성 (좌표 없음 등 제외 ${out.skipped}곳)`);
+    const sha = await commitFiles(token, repo, branch, [['data/core.tsv', out.core], ['data/detail.tsv', out.detail], ['data/meta.json', out.meta]], `데이터 갱신 ${out.baseDate} (심평원 Open API)`);
+    log(`GitHub 반영 완료 (${sha.slice(0, 7)}) · API 호출 ${calls.toLocaleString('ko-KR')}회 · ${Math.round((Date.now() - t0) / 1000)}초`);
+    finish(true, `완료: ${out.baseDate} 기준 ${out.count.toLocaleString('ko-KR')}곳을 올렸습니다. 1~2분 뒤 지도에 반영됩니다.`);
+    setTimeout(loadCurrent, 90000);
+  } catch (e) {
+    const m = e instanceof Stop ? '중단했습니다. 기존 데이터는 그대로입니다.'
+      : e instanceof ApiError && RETRY.has(e.code) ? `[심평원 서버 일시 오류] 여러 번 다시 시도해도 처리되지 않았습니다. 잠시 뒤 다시 눌러 주세요. 기존 데이터는 그대로입니다. (${e.message})`
+      : e instanceof ApiError ? `[인증키 확인 필요] ${e.message} - 일반 인증키와 활용신청 상태를 확인해 주세요.`
+      : e instanceof NetError ? `[응답 없음] 같은 요청이 계속 끊겼습니다. 잠시 뒤 다시 눌러 주세요. 기존 데이터는 그대로입니다. (${e.message})`
+      : e.message;
+    log('멈춤: ' + m); finish(false, m);
+  }
+}
+
+$('#kHira').value = store.get('hiraKey'); $('#sHira').checked = !!store.get('hiraKey');
+$('#kGh').value = store.get('ghToken'); $('#sGh').checked = !!store.get('ghToken');
+const guess = /\.github\.io$/.test(location.hostname) ? location.hostname.split('.')[0] + '/' + (location.pathname.split('/').filter(Boolean)[0] || '') : '';
+$('#repo').value = store.get('ghRepo') || guess;
+$('#start').addEventListener('click', run);
+$('#stop').addEventListener('click', () => { stopFlag = true; step('중단하는 중…'); });
+$('#forget').addEventListener('click', () => { store.set('hiraKey', ''); store.set('ghToken', ''); $('#kHira').value = ''; $('#kGh').value = ''; $('#sHira').checked = $('#sGh').checked = false; log('저장된 키와 토큰을 지웠습니다.'); });
+loadCurrent();
+}
+</script>
+</body>
+</html>
