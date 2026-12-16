@@ -35,6 +35,7 @@ input[type=password],input[type=text]{width:100%;min-height:44px;border:1px soli
 #result{font-weight:600}
 #result.ok{color:var(--ok)}#result.err{color:var(--red)}
 ol{margin:6px 0 0;padding-left:20px}li{margin:3px 0}
+.resume{margin-top:14px;padding:10px 12px;border-radius:10px;background:var(--bg);font-size:14px}
 </style>
 </head>
 <body>
@@ -48,7 +49,7 @@ ol{margin:6px 0 0;padding-left:20px}li{margin:3px 0}
 
   <section class="sec">
     <h2>갱신하기</h2>
-    <p class="mut" style="margin:0">이 PC(국내)에서 심평원 Open API로 전국 의료기관을 새로 받아 지도 데이터를 만들고, GitHub에 바로 올립니다. 호출은 약 850건이고, 몇 분에서 수십 분 걸릴 수 있습니다. 끝날 때까지 이 창을 닫지 마세요.</p>
+    <p class="mut" style="margin:0">이 PC(국내)에서 심평원 Open API로 전국 의료기관을 새로 받아 지도 데이터를 만들고, GitHub에 바로 올립니다. 호출은 약 2,500건이고, 심평원 서버 상태에 따라 수십 분에서 몇 시간 걸릴 수 있습니다. 중간에 멈추거나 창을 닫아도 <b>받은 데까지 이 브라우저에 저장</b>되어, 다음에 누르면 이어서 받습니다. 진행 중에는 이 탭을 화면에 띄워 두세요.</p>
     <label class="f" for="kHira">공공데이터포털 일반 인증키</label>
     <input id="kHira" type="password" autocomplete="off" spellcheck="false" placeholder="마이페이지 → 활용신청 현황 → 병원정보서비스의 일반 인증키">
     <label class="chk"><input type="checkbox" id="sHira">이 브라우저에 저장</label>
@@ -57,9 +58,11 @@ ol{margin:6px 0 0;padding-left:20px}li{margin:3px 0}
     <label class="chk"><input type="checkbox" id="sGh">이 브라우저에 저장</label>
     <label class="f" for="repo">GitHub 저장소</label>
     <input id="repo" type="text" autocomplete="off" spellcheck="false" placeholder="아이디/저장소이름">
+    <div id="resume" class="resume" hidden></div>
     <div class="row">
       <button class="btn" id="start" type="button">갱신 시작</button>
       <button class="btn ghost" id="stop" type="button" disabled>중단</button>
+      <button class="btn ghost" id="reset" type="button" hidden>처음부터 다시 받기</button>
       <button class="btn ghost" id="forget" type="button">저장된 키 지우기</button>
     </div>
     <p class="mut">키와 토큰은 이 브라우저 안에만 저장되며, 인증키는 공공데이터포털에만, 토큰은 GitHub에만 전송됩니다.</p>
@@ -78,7 +81,9 @@ ol{margin:6px 0 0;padding-left:20px}li{margin:3px 0}
     <ol class="mut">
       <li>먼저 GitHub 토큰으로 올리기 권한이 있는지 확인한 뒤에 데이터를 받습니다.</li>
       <li>받은 건수가 심평원이 알려 준 전체의 97%보다 적거나, 지금 데이터보다 10% 넘게 줄면 올리지 않고 멈춥니다.</li>
-      <li>심평원 서버 일시 오류는 20초~2분 간격으로 최대 6번 다시 시도합니다.</li>
+      <li>심평원 서버 일시 오류는 20초~2분 간격으로 최대 6번 다시 시도하고, 응답이 없으면 한 번에 받는 건수를 줄여 다시 받습니다.</li>
+      <li>받은 데까지는 이 브라우저에 저장되어 다음에 이어서 받습니다. 시작한 지 3일이 지나면 처음부터 다시 받습니다.</li>
+      <li>하루 호출 한도(10,000건)를 넘으면 멈추고, 다음 날 이어서 받을 수 있습니다.</li>
       <li>올린 뒤 1~2분이면 지도에 반영됩니다. 이전 데이터는 GitHub 변경 기록에 남습니다.</li>
     </ol>
   </section>
@@ -95,10 +100,15 @@ const TYPE_CODE = {'상급종합':'A','종합병원':'B','병원':'C','요양병
 const KW = [['정신건강의학과','정신건강의학과'],['신경정신과','정신건강의학과'],['정신과','정신건강의학과'],['소아청소년과','소아청소년과'],['소아과','소아청소년과'],['이비인후과','이비인후과'],['비뇨의학과','비뇨의학과'],['비뇨기과','비뇨의학과'],['비뇨','비뇨의학과'],['산부인과','산부인과'],['가정의학과','가정의학과'],['재활의학과','재활의학과'],['마취통증의학과','마취통증의학과'],['통증의학과','마취통증의학과'],['정형외과','정형외과'],['신경외과','신경외과'],['성형외과','성형외과'],['흉부외과','심장혈관흉부외과'],['외과','외과'],['신경과','신경과'],['응급의학과','응급의학과'],['영상의학과','영상의학과'],['진단검사의학과','진단검사의학과'],['직업환경의학과','직업환경의학과'],['예방의학과','예방의학과'],['핵의학과','핵의학과'],['병리과','병리과'],['방사선종양학과','방사선종양학과'],['결핵과','결핵과'],['내과','내과'],['피부과','피부과'],['안과','안과'],['통증','통증(과목 미표기)']];
 const MED = new Set(KW.map(x => x[1]));
 const RETRY = new Set(['01','1','02','2','04','4','05','5','99']), NODATA = new Set(['03','3']), OKC = new Set(['00','0','0000']);
+const LIMIT = new Set(['22']);
 const WAITS = [20, 40, 60, 90, 120];
+const ROW_STEPS = [100, 75, 50, 40, 25, 20, 10];
+const KEEP_FIELDS = ['ykiho','yadmNm','clCdNm','sidoCdNm','sgguCd','sgguCdNm','emdongNm','addr','telno','hospUrl','estbDd','drTotCnt','mdeptSdrCnt','XPos','YPos'];
+const STALE_MS = 3 * 24 * 3600 * 1000;
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const pad = n => String(n).padStart(2, '0');
-let calls = 0, ROWS = 300, stopFlag = false;
+const fmt = n => Number(n || 0).toLocaleString('ko-KR');
+let calls = 0, stopFlag = false, running = false;
 
 class ApiError extends Error { constructor(code, msg) { super(`공공데이터포털 오류 코드 ${code}: ${msg}`); this.code = code; } }
 class NetError extends Error {}
@@ -108,12 +118,30 @@ function log(m) { const el = $('#log'); const d = new Date(); el.textContent += 
 function step(m, frac) { $('#step').textContent = m; if (frac != null) $('#pbar').style.width = Math.round(Math.min(1, frac) * 100) + '%'; }
 const store = {get: k => { try { return localStorage.getItem(k) || ''; } catch (e) { return ''; } }, set: (k, v) => { try { v ? localStorage.setItem(k, v) : localStorage.removeItem(k); } catch (e) {} }};
 
+/* ---------- 받은 데이터 저장소(이 브라우저의 IndexedDB) ---------- */
+const DB = {
+  db: null,
+  open() { if (this.db) return Promise.resolve(this.db); return new Promise((res, rej) => { const r = indexedDB.open('medmap-update', 1); r.onupgradeneeded = () => r.result.createObjectStore('kv'); r.onsuccess = () => res(this.db = r.result); r.onerror = () => rej(r.error); }); },
+  async tx(mode, fn) { const db = await this.open(); return new Promise((res, rej) => { const t = db.transaction('kv', mode), st = t.objectStore('kv'); let out; const q = fn(st); if (q) q.onsuccess = () => { out = q.result; }; t.oncomplete = () => res(out); t.onerror = () => rej(t.error); t.onabort = () => rej(t.error || new Error('저장 실패')); }); },
+  get(k) { return this.tx('readonly', st => st.get(k)); },
+  set(k, v) { return this.tx('readwrite', st => st.put(v, k)); },
+  clear() { return this.tx('readwrite', st => st.clear()); },
+  keys(prefix) { return this.tx('readonly', st => st.getAllKeys(IDBKeyRange.bound(prefix, prefix + '￿'))); }
+};
+async function getState() { try { return (await DB.get('state')) || null; } catch (e) { return null; } }
+async function loadChunks(task) {
+  const keys = await DB.keys(`c:${task}:`); keys.sort();
+  const out = []; let off = 0;
+  for (const k of keys) { const o = +k.split(':')[2]; if (o !== off) break; const items = await DB.get(k); out.push(...items); off += items.length; }
+  return out;
+}
+
 /* ---------- 심평원 API ---------- */
-async function call(key, params, timeout = 45000) {
+async function call(key, params, timeout = 90000) {
   const qs = new URLSearchParams({serviceKey: key, ...params}).toString();
   let nNet = 0, nApi = 0;
   for (;;) {
-    if (stopFlag) throw new Stop('중단했습니다');
+    if (stopFlag) throw new Stop('중단');
     const ac = new AbortController(), tm = setTimeout(() => ac.abort(), timeout);
     try {
       calls++;
@@ -129,7 +157,7 @@ async function call(key, params, timeout = 45000) {
       return {items, total: +(tx('totalCount') || 0)};
     } catch (e) {
       clearTimeout(tm);
-      if (e instanceof Stop || stopFlag) throw new Stop('중단했습니다');
+      if (e instanceof Stop || stopFlag) throw new Stop('중단');
       if (e instanceof ApiError) {
         if (!RETRY.has(e.code)) throw e;
         if (++nApi >= 6) throw e;
@@ -145,24 +173,35 @@ async function call(key, params, timeout = 45000) {
     }
   }
 }
-async function fetchAll(key, extra, label, onPage) {
-  let rows = ROWS, out = [], total = null, page = 1;
+const fitRows = (off, max) => ROW_STEPS.find(c => c <= max && off % c === 0) || 1;
+// 한 작업(기본 목록 또는 과목 하나)을 받은 데부터 이어 받기. 받은 묶음은 바로 저장
+async function fetchTask(key, task, extra, label, pick, onProg) {
+  const out = await loadChunks(task);
+  const st = await getState(); const info = st.tasks[task] || {};
+  let total = info.total ?? null, off = out.length;
+  if (info.done) return {items: out, total};
+  if (off) log(`  [${label}] 저장된 ${fmt(off)}건에 이어서 받습니다`);
+  let rows = fitRows(off, ROW_STEPS[0]);
   for (;;) {
+    if (total !== null && off >= total) break;
     let res;
-    try { res = await call(key, {pageNo: page, numOfRows: rows, ...extra}); }
+    try { res = await call(key, {pageNo: off / rows + 1, numOfRows: rows, ...extra}); }
     catch (e) {
-      const half = Math.floor(rows / 2);
-      if (e instanceof NetError && half >= 50 && out.length % half === 0) { rows = ROWS = half; page = out.length / rows + 1; log(`  [${label}] 응답이 없어 한 번에 받는 건수를 ${rows}건으로 줄입니다`); continue; }
+      const nr = e instanceof NetError && ROW_STEPS.find(c => c < rows && off % c === 0);
+      if (nr) { rows = nr; log(`  [${label}] 응답이 없어 한 번에 받는 건수를 ${rows}건으로 줄입니다`); continue; }
       throw e;
     }
-    if (total === null) { total = res.total; if (res.items.length && res.items.length < rows && res.items.length < total) rows = res.items.length; }
+    if (total !== res.total) { total = res.total; const s = await getState(); s.tasks[task] = {...(s.tasks[task] || {}), total}; await DB.set('state', s); }
     if (!res.items.length) break;
-    for (const it of res.items) out.push(it);
-    onPage && onPage(out.length, total);
-    if (out.length >= total) break;
-    page = out.length % rows === 0 ? out.length / rows + 1 : page + 1;
-    await sleep(80 * SCALE);
+    const items = res.items.map(pick);
+    await DB.set(`c:${task}:${String(off).padStart(7, '0')}`, items);
+    for (const it of items) out.push(it);
+    off += items.length; onProg && onProg(off, total);
+    if (items.length < rows && off < total) rows = fitRows(off, items.length);
+    else if (off % rows) rows = fitRows(off, rows);
+    await sleep(300 * SCALE);
   }
+  const s = await getState(); s.tasks[task] = {total, done: true}; await DB.set('state', s);
   return {items: out, total: total || 0};
 }
 
@@ -231,14 +270,28 @@ async function commitFiles(token, repo, branch, files, message) {
   return nc.sha;
 }
 
-/* ---------- 실행 ---------- */
-let CUR = null;
+/* ---------- 화면 ---------- */
+let CUR = null, wl = null;
 async function loadCurrent() {
-  try { CUR = await (await fetch('data/meta.json', {cache: 'no-store'})).json(); $('#curDate').textContent = CUR.baseDate + ' 기준'; $('#curInfo').textContent = `전국 ${CUR.count.toLocaleString('ko-KR')}곳 · ${CUR.source} · 생성 ${CUR.built}`; }
+  try { CUR = await (await fetch('data/meta.json', {cache: 'no-store'})).json(); $('#curDate').textContent = CUR.baseDate + ' 기준'; $('#curInfo').textContent = `전국 ${fmt(CUR.count)}곳 · ${CUR.source} · 생성 ${CUR.built}`; }
   catch (e) { $('#curDate').textContent = '확인 실패'; $('#curInfo').textContent = '지금 데이터 정보를 읽지 못했습니다.'; }
 }
-function setBusy(b) { $('#start').disabled = b; $('#stop').disabled = !b; $('#forget').disabled = b; }
-function finish(ok, msg) { const r = $('#result'); r.className = ok ? 'ok' : 'err'; r.textContent = msg; setBusy(false); step(ok ? '완료' : '멈춤', ok ? 1 : null); }
+async function showResume() {
+  const st = await getState(), box = $('#resume');
+  if (!st) { box.hidden = true; $('#reset').hidden = true; $('#start').textContent = '갱신 시작'; return; }
+  const b = st.tasks.base || {}, subjDone = MED_CODES.filter(([c]) => (st.tasks['s' + c] || {}).done).length;
+  const baseN = b.done ? b.total : (await DB.keys('c:base:')).length ? (await loadChunks('base')).length : 0;
+  const started = new Date(st.started), stale = Date.now() - st.started > STALE_MS;
+  box.hidden = false; $('#reset').hidden = false;
+  box.innerHTML = stale
+    ? `저장된 진행(${started.getMonth() + 1}월 ${started.getDate()}일 시작)이 3일이 지나 다음 실행 때 처음부터 다시 받습니다.`
+    : `<b>이어받기 가능</b> · ${started.getMonth() + 1}월 ${started.getDate()}일 ${pad(started.getHours())}:${pad(started.getMinutes())} 시작<br>기본 목록 ${fmt(baseN)} / ${b.total ? fmt(b.total) : '?'}곳 · 진료과목 ${subjDone} / ${MED_CODES.length}개 완료`;
+  $('#start').textContent = stale ? '갱신 시작' : '이어서 받기';
+}
+async function keepAwake(on) { try { if (on && 'wakeLock' in navigator) wl = await navigator.wakeLock.request('screen'); else if (!on && wl) { await wl.release(); wl = null; } } catch (e) {} }
+document.addEventListener('visibilitychange', () => { if (running && document.visibilityState === 'visible') keepAwake(true); });
+function setBusy(b) { running = b; $('#start').disabled = b; $('#stop').disabled = !b; $('#forget').disabled = b; $('#reset').disabled = b; keepAwake(b); }
+function finish(ok, msg) { const r = $('#result'); r.className = ok ? 'ok' : 'err'; r.textContent = msg; setBusy(false); step(ok ? '완료' : '멈춤', ok ? 1 : null); showResume(); }
 
 async function run() {
   const key = $('#kHira').value.trim(), token = $('#kGh').value.trim(), repo = $('#repo').value.trim().replace(/^https?:\/\/github\.com\//, '').replace(/\/$/, '');
@@ -246,46 +299,57 @@ async function run() {
   if (!token) return finish(false, 'GitHub 토큰을 넣어 주세요.');
   if (!/^[\w.-]+\/[\w.-]+$/.test(repo)) return finish(false, 'GitHub 저장소를 "아이디/저장소이름" 형식으로 넣어 주세요.');
   store.set('hiraKey', $('#sHira').checked ? key : ''); store.set('ghToken', $('#sGh').checked ? token : ''); store.set('ghRepo', repo);
-  stopFlag = false; calls = 0; ROWS = 300; setBusy(true); $('#result').textContent = ''; $('#log').textContent = '';
+  stopFlag = false; calls = 0; setBusy(true); $('#result').textContent = ''; $('#log').textContent = '';
   const t0 = Date.now();
   try {
+    let st = await getState();
+    if (st && Date.now() - st.started > STALE_MS) { await DB.clear(); st = null; log('3일 지난 저장 내용을 지우고 처음부터 받습니다'); }
+    if (!st) { st = {started: Date.now(), tasks: {}}; await DB.set('state', st); }
+    else log('저장된 진행에 이어서 받습니다');
+
     step('1/5 GitHub 권한 확인', .01);
     const branch = await ghPreflight(token, repo);
     log(`GitHub ${repo} (${branch}) 올리기 권한 확인`);
 
     step('2/5 심평원 접속 확인', .02);
-    const probe = await call(key, {pageNo: 1, numOfRows: 1}, 30000);
-    log(`심평원 접속 정상 - 전체 ${probe.total.toLocaleString('ko-KR')}곳`);
+    const probe = await call(key, {pageNo: 1, numOfRows: 1}, 45000);
+    log(`심평원 접속 정상 - 전체 ${fmt(probe.total)}곳`);
 
     step('3/5 전국 기본 목록 받는 중', .03);
-    const base = await fetchAll(key, {}, '기본 목록', (n, tot) => step(`3/5 전국 기본 목록 받는 중 ${n.toLocaleString('ko-KR')}/${tot.toLocaleString('ko-KR')}`, .03 + .32 * n / Math.max(1, tot)));
-    log(`기본 목록 ${base.items.length.toLocaleString('ko-KR')}/${base.total.toLocaleString('ko-KR')}건`);
-    if (!base.items.length || !('yadmNm' in base.items[0]) || !('XPos' in base.items[0])) throw new Error('응답 형식이 예상과 다릅니다.');
-    if (base.items.length < base.total * .97) throw new Error('전체 건수의 97%를 받지 못해 멈춥니다. 기존 데이터는 그대로입니다.');
-    if (CUR && base.items.length < CUR.count * .9) throw new Error(`지금 데이터(${CUR.count.toLocaleString('ko-KR')}곳)보다 10% 넘게 적어 멈춥니다. 기존 데이터는 그대로입니다.`);
+    const pickBase = it => { const o = {}; for (const f of KEEP_FIELDS) if (it[f] !== undefined) o[f] = it[f]; return o; };
+    const base = await fetchTask(key, 'base', {}, '기본 목록', pickBase, (n, tot) => step(`3/5 전국 기본 목록 받는 중 ${fmt(n)}/${fmt(tot)}`, .03 + .32 * n / Math.max(1, tot)));
+    const seen = new Set(), items = [];
+    for (const it of base.items) if (!seen.has(it.ykiho)) { seen.add(it.ykiho); items.push(it); }
+    log(`기본 목록 ${fmt(items.length)}/${fmt(base.total)}건`);
+    if (!items.length || !('yadmNm' in items[0]) || !('XPos' in items[0])) throw new Error('응답 형식이 예상과 다릅니다.');
+    if (items.length < base.total * .97) throw new Error('전체 건수의 97%를 받지 못해 멈춥니다. 기존 데이터는 그대로입니다. "처음부터 다시 받기" 후 다시 시도해 주세요.');
+    if (CUR && items.length < CUR.count * .9) throw new Error(`지금 데이터(${fmt(CUR.count)}곳)보다 10% 넘게 적어 멈춥니다. 기존 데이터는 그대로입니다.`);
 
     const subj = new Map();
     for (let k = 0; k < MED_CODES.length; k++) {
       const [code, name] = MED_CODES[k];
-      const lst = await fetchAll(key, {dgsbjtCd: code}, name, (n, tot) => step(`4/5 진료과목별 목록 받는 중 · ${name} ${n.toLocaleString('ko-KR')}/${tot.toLocaleString('ko-KR')}`, .35 + .58 * (k + n / Math.max(1, tot)) / MED_CODES.length));
-      for (const it of lst.items) { const a = subj.get(it.ykiho); a ? a.push(name) : subj.set(it.ykiho, [name]); }
-      log(`  ${name}: ${lst.items.length.toLocaleString('ko-KR')}/${lst.total.toLocaleString('ko-KR')}`);
+      const lst = await fetchTask(key, 's' + code, {dgsbjtCd: code}, name, it => it.ykiho, (n, tot) => step(`4/5 진료과목별 목록 받는 중 · ${name} ${fmt(n)}/${fmt(tot)}`, .35 + .58 * (k + n / Math.max(1, tot)) / MED_CODES.length));
+      for (const y of new Set(lst.items)) { const a = subj.get(y); a ? a.push(name) : subj.set(y, [name]); }
+      log(`  ${name}: ${fmt(lst.items.length)}/${fmt(lst.total)}`);
     }
 
     step('5/5 지도 데이터 만들고 GitHub에 올리는 중', .94);
-    const out = build(base.items, subj);
-    log(`지도 데이터 ${out.count.toLocaleString('ko-KR')}곳 생성 (좌표 없음 등 제외 ${out.skipped}곳)`);
+    const out = build(items, subj);
+    log(`지도 데이터 ${fmt(out.count)}곳 생성 (좌표 없음 등 제외 ${out.skipped}곳)`);
     const sha = await commitFiles(token, repo, branch, [['data/core.tsv', out.core], ['data/detail.tsv', out.detail], ['data/meta.json', out.meta]], `데이터 갱신 ${out.baseDate} (심평원 Open API)`);
-    log(`GitHub 반영 완료 (${sha.slice(0, 7)}) · API 호출 ${calls.toLocaleString('ko-KR')}회 · ${Math.round((Date.now() - t0) / 1000)}초`);
-    finish(true, `완료: ${out.baseDate} 기준 ${out.count.toLocaleString('ko-KR')}곳을 올렸습니다. 1~2분 뒤 지도에 반영됩니다.`);
+    await DB.clear();
+    log(`GitHub 반영 완료 (${sha.slice(0, 7)}) · 이번 실행 API 호출 ${fmt(calls)}회 · ${Math.round((Date.now() - t0) / 1000)}초`);
+    finish(true, `완료: ${out.baseDate} 기준 ${fmt(out.count)}곳을 올렸습니다. 1~2분 뒤 지도에 반영됩니다.`);
     setTimeout(loadCurrent, 90000);
   } catch (e) {
-    const m = e instanceof Stop ? '중단했습니다. 기존 데이터는 그대로입니다.'
-      : e instanceof ApiError && RETRY.has(e.code) ? `[심평원 서버 일시 오류] 여러 번 다시 시도해도 처리되지 않았습니다. 잠시 뒤 다시 눌러 주세요. 기존 데이터는 그대로입니다. (${e.message})`
+    const keep = ' 받은 데까지는 저장해 두었으니, 나중에 "이어서 받기"를 누르면 이어서 받습니다.';
+    const m = e instanceof Stop ? '중단했습니다. 기존 지도 데이터는 그대로입니다.' + keep
+      : e instanceof ApiError && LIMIT.has(e.code) ? '[호출 한도 초과] 오늘 호출 한도를 다 썼습니다. 내일 "이어서 받기"를 눌러 주세요. 기존 지도 데이터는 그대로입니다.'
+      : e instanceof ApiError && RETRY.has(e.code) ? `[심평원 서버 일시 오류] 여러 번 다시 시도해도 처리되지 않았습니다. (${e.message})` + keep
       : e instanceof ApiError ? `[인증키 확인 필요] ${e.message} - 일반 인증키와 활용신청 상태를 확인해 주세요.`
-      : e instanceof NetError ? `[응답 없음] 같은 요청이 계속 끊겼습니다. 잠시 뒤 다시 눌러 주세요. 기존 데이터는 그대로입니다. (${e.message})`
+      : e instanceof NetError ? `[응답 없음] 한 번에 받는 건수를 줄여도 응답이 없었습니다. (${e.message})` + keep
       : e.message;
-    log('멈춤: ' + m); finish(false, m);
+    log('멈춤: ' + m + ` (이번 실행 API 호출 ${fmt(calls)}회)`); finish(false, m);
   }
 }
 
@@ -295,8 +359,13 @@ const guess = /\.github\.io$/.test(location.hostname) ? location.hostname.split(
 $('#repo').value = store.get('ghRepo') || guess;
 $('#start').addEventListener('click', run);
 $('#stop').addEventListener('click', () => { stopFlag = true; step('중단하는 중…'); });
+let resetArmed = false;
+$('#reset').addEventListener('click', async () => {
+  if (!resetArmed) { resetArmed = true; $('#reset').textContent = '받아 둔 내용을 지웁니다 · 한 번 더 누르기'; setTimeout(() => { resetArmed = false; $('#reset').textContent = '처음부터 다시 받기'; }, 6000); return; }
+  resetArmed = false; $('#reset').textContent = '처음부터 다시 받기'; await DB.clear(); log('받아 둔 내용을 지웠습니다. 다음 실행은 처음부터 받습니다.'); showResume();
+});
 $('#forget').addEventListener('click', () => { store.set('hiraKey', ''); store.set('ghToken', ''); $('#kHira').value = ''; $('#kGh').value = ''; $('#sHira').checked = $('#sGh').checked = false; log('저장된 키와 토큰을 지웠습니다.'); });
-loadCurrent();
+loadCurrent(); showResume();
 }
 </script>
 </body>
