@@ -58,6 +58,7 @@ ol{margin:6px 0 0;padding-left:20px}li{margin:3px 0}
     <label class="chk"><input type="checkbox" id="sGh">이 브라우저에 저장</label>
     <label class="f" for="repo">GitHub 저장소</label>
     <input id="repo" type="text" autocomplete="off" spellcheck="false" placeholder="아이디/저장소이름">
+    <label class="chk" style="margin-top:14px;font-size:14px;color:var(--ink)"><input type="checkbox" id="persist"><span><b>계속 모드</b> · 서버 오류가 나도 멈추지 않고 10분마다 다시 시도합니다(최대 24시간). 퇴근 전에 켜 두는 용도입니다. PC 절전은 꺼 두세요.</span></label>
     <div id="resume" class="resume" hidden></div>
     <div class="row">
       <button class="btn" id="start" type="button">갱신 시작</button>
@@ -108,7 +109,8 @@ const STALE_MS = 3 * 24 * 3600 * 1000;
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const pad = n => String(n).padStart(2, '0');
 const fmt = n => Number(n || 0).toLocaleString('ko-KR');
-let calls = 0, stopFlag = false, running = false;
+let calls = 0, stopFlag = false, running = false, PERSIST = false, DEADLINE = 0;
+const LONG_WAIT_S = 600, PERSIST_MS = 24 * 3600 * 1000;
 
 class ApiError extends Error { constructor(code, msg) { super(`공공데이터포털 오류 코드 ${code}: ${msg}`); this.code = code; } }
 class NetError extends Error {}
@@ -173,6 +175,15 @@ async function call(key, params, timeout = 90000) {
     }
   }
 }
+const isTransient = e => (e instanceof ApiError && RETRY.has(e.code)) || e instanceof NetError;
+async function waitLong(label) {
+  const at = new Date(Date.now() + LONG_WAIT_S * 1000);
+  log(`  [${label}] 서버가 응답하지 않아 10분 뒤(${pad(at.getHours())}:${pad(at.getMinutes())}) 다시 시도합니다 · 계속 모드`);
+  const prev = $('#step').textContent; $('#step').textContent = `${prev} · 서버 대기 중(${pad(at.getHours())}:${pad(at.getMinutes())} 재시도)`;
+  for (let i = 0; i < LONG_WAIT_S; i++) { if (stopFlag) throw new Stop('중단'); await sleep(1000 * SCALE); }
+  $('#step').textContent = prev;
+}
+const canWait = e => PERSIST && isTransient(e) && Date.now() < DEADLINE;
 const fitRows = (off, max) => ROW_STEPS.find(c => c <= max && off % c === 0) || 1;
 // 한 작업(기본 목록 또는 과목 하나)을 받은 데부터 이어 받기. 받은 묶음은 바로 저장
 async function fetchTask(key, task, extra, label, pick, onProg) {
@@ -189,6 +200,7 @@ async function fetchTask(key, task, extra, label, pick, onProg) {
     catch (e) {
       const nr = e instanceof NetError && ROW_STEPS.find(c => c < rows && off % c === 0);
       if (nr) { rows = nr; log(`  [${label}] 응답이 없어 한 번에 받는 건수를 ${rows}건으로 줄입니다`); continue; }
+      if (canWait(e)) { await waitLong(label); rows = fitRows(off, ROW_STEPS[0]); continue; }
       throw e;
     }
     if (total !== res.total) { total = res.total; const s = await getState(); s.tasks[task] = {...(s.tasks[task] || {}), total}; await DB.set('state', s); }
@@ -299,6 +311,7 @@ async function run() {
   if (!token) return finish(false, 'GitHub 토큰을 넣어 주세요.');
   if (!/^[\w.-]+\/[\w.-]+$/.test(repo)) return finish(false, 'GitHub 저장소를 "아이디/저장소이름" 형식으로 넣어 주세요.');
   store.set('hiraKey', $('#sHira').checked ? key : ''); store.set('ghToken', $('#sGh').checked ? token : ''); store.set('ghRepo', repo);
+  PERSIST = $('#persist').checked; DEADLINE = Date.now() + PERSIST_MS;
   stopFlag = false; calls = 0; setBusy(true); $('#result').textContent = ''; $('#log').textContent = '';
   const t0 = Date.now();
   try {
@@ -312,7 +325,8 @@ async function run() {
     log(`GitHub ${repo} (${branch}) 올리기 권한 확인`);
 
     step('2/5 심평원 접속 확인', .02);
-    const probe = await call(key, {pageNo: 1, numOfRows: 1}, 45000);
+    let probe;
+    for (;;) { try { probe = await call(key, {pageNo: 1, numOfRows: 1}, 45000); break; } catch (e) { if (canWait(e)) { await waitLong('접속 확인'); continue; } throw e; } }
     log(`심평원 접속 정상 - 전체 ${fmt(probe.total)}곳`);
 
     step('3/5 전국 기본 목록 받는 중', .03);
@@ -349,7 +363,8 @@ async function run() {
       : e instanceof ApiError ? `[인증키 확인 필요] ${e.message} - 일반 인증키와 활용신청 상태를 확인해 주세요.`
       : e instanceof NetError ? `[응답 없음] 한 번에 받는 건수를 줄여도 응답이 없었습니다. (${e.message})` + keep
       : e.message;
-    log('멈춤: ' + m + ` (이번 실행 API 호출 ${fmt(calls)}회)`); finish(false, m);
+    const m2 = PERSIST && isTransient(e) && Date.now() >= DEADLINE ? '[계속 모드 24시간 종료] ' + m : m;
+    log('멈춤: ' + m2 + ` (이번 실행 API 호출 ${fmt(calls)}회)`); finish(false, m2);
   }
 }
 
