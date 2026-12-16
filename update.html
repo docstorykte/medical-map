@@ -189,8 +189,10 @@ const fitRows = (off, max) => ROW_STEPS.find(c => c <= max && off % c === 0) || 
 async function fetchTask(key, task, extra, label, pick, onProg) {
   const out = await loadChunks(task);
   const st = await getState(); const info = st.tasks[task] || {};
-  let total = info.total ?? null, off = out.length;
-  if (info.done) return {items: out, total};
+  let total = info.total ?? null, off = out.length, empties = 0;
+  // 서버가 잘못 '0건'이라고 답해 끝난 것으로 저장된 경우(받은 게 있는데 전체가 0)는 끝나지 않은 것으로 봄
+  if (total === 0 && off > 0) total = null;
+  if (info.done && !(info.total === 0 && off > 0) && !(info.total && off < info.total)) return {items: out, total};
   if (off) log(`  [${label}] 저장된 ${fmt(off)}건에 이어서 받습니다`);
   let rows = fitRows(off, ROW_STEPS[0]);
   for (;;) {
@@ -203,8 +205,16 @@ async function fetchTask(key, task, extra, label, pick, onProg) {
       if (canWait(e)) { await waitLong(label); rows = fitRows(off, ROW_STEPS[0]); continue; }
       throw e;
     }
-    if (total !== res.total) { total = res.total; const s = await getState(); s.tasks[task] = {...(s.tasks[task] || {}), total}; await DB.set('state', s); }
-    if (!res.items.length) break;
+    if (!res.items.length) {
+      if (off === 0 && res.total === 0) { total = 0; break; }          // 처음부터 0건이면 정말 없는 것
+      if (total !== null && off >= total) break;                        // 다 받음
+      empties++;                                                        // 중간에 빈 응답: 서버 일시 오류로 봄
+      if (empties <= 5) { log(`  [${label}] ${fmt(off)}건째에서 빈 응답 - 서버 오류로 보고 다시 시도 (${empties}/5)`); await sleep(20000 * empties * SCALE); continue; }
+      if (PERSIST && Date.now() < DEADLINE) { await waitLong(label); empties = 0; continue; }
+      throw new NetError('중간에 빈 응답이 계속되었습니다');
+    }
+    empties = 0;
+    if (res.total > 0 && total !== res.total) { total = res.total; const s = await getState(); s.tasks[task] = {...(s.tasks[task] || {}), total}; await DB.set('state', s); }
     const items = res.items.map(pick);
     await DB.set(`c:${task}:${String(off).padStart(7, '0')}`, items);
     for (const it of items) out.push(it);
@@ -292,7 +302,7 @@ async function showResume() {
   const st = await getState(), box = $('#resume');
   if (!st) { box.hidden = true; $('#reset').hidden = true; $('#start').textContent = '갱신 시작'; return; }
   const b = st.tasks.base || {}, subjDone = MED_CODES.filter(([c]) => (st.tasks['s' + c] || {}).done).length;
-  const baseN = b.done ? b.total : (await DB.keys('c:base:')).length ? (await loadChunks('base')).length : 0;
+  const baseN = (b.done && b.total) ? b.total : (await loadChunks('base')).length;
   const started = new Date(st.started), stale = Date.now() - st.started > STALE_MS;
   box.hidden = false; $('#reset').hidden = false;
   box.innerHTML = stale
