@@ -1,18 +1,15 @@
-# 전국 병의원 지도: 매주 심평원 Open API로 데이터를 새로 받고 GitHub Pages에 배포합니다.
-# - 매주 월요일 03:00(한국시간) 자동 실행, [Actions] 탭에서 수동 실행 가능
-# - 저장소 Settings > Secrets and variables > Actions 에 HIRA_KEY(공공데이터포털 일반 인증키 Decoding)를 넣어야 데이터 갱신이 됩니다.
-#   키가 없으면 데이터는 그대로 두고 화면만 배포합니다.
-name: 병의원 지도 갱신·배포
+# 전국 병의원 지도: main에 올라온 내용을 GitHub Pages로 배포합니다.
+# 데이터 갱신은 지도 사이트의 update.html(데이터 갱신 페이지)에서 국내 PC로 합니다.
+# (심평원 API가 GitHub 해외 서버의 요청에는 응답이 불안정해 2026-12-16 방식 변경)
+name: 병의원 지도 배포
 
 on:
   push:
     branches: [main]
-  schedule:
-    - cron: '0 18 * * 0'
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
   pages: write
   id-token: write
 
@@ -23,27 +20,8 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 120
-    env:
-      HAS_KEY: ${{ secrets.HIRA_KEY != '' }}
     steps:
       - uses: actions/checkout@v6
-
-      - name: 심평원 API에서 최신 데이터 받기
-        if: github.event_name != 'push' && env.HAS_KEY == 'true'
-        env:
-          HIRA_KEY: ${{ secrets.HIRA_KEY }}
-        run: python3 update/fetch_hira.py data
-
-      - name: 바뀐 데이터 저장
-        if: github.event_name != 'push' && env.HAS_KEY == 'true'
-        run: |
-          git config user.name "map-data-bot"
-          git config user.email "map-data-bot@users.noreply.github.com"
-          git add data
-          git diff --cached --quiet || git commit -m "데이터 갱신 $(TZ=Asia/Seoul date +%Y-%m-%d)"
-          git push
-
       - uses: actions/configure-pages@v6
       - uses: actions/upload-pages-artifact@v5
         with:
