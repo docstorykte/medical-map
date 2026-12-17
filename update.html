@@ -324,6 +324,80 @@ function tm5174ToWgs84(x, y) {
   for (let i = 0; i < 8; i++) { const s = Math.sin(la), Nn = A / Math.sqrt(1 - E2 * s * s); la = Math.atan2(Z2 + E2 * Nn * s, pp); }
   return [la * 180 / Math.PI, Math.atan2(Y2, X2) * 180 / Math.PI];
 }
+function tmGrs80ToWgs84(x, y, FN) {   // EPSG:5181(FN 500000)·5186(FN 600000), 중부원점 GRS80 - WGS84와 사실상 같음
+  const a = 6378137, f = 1 / 298.257222101, e2 = 2 * f - f * f, ep2 = e2 / (1 - e2), lat0 = 38 * Math.PI / 180, lon0 = 127 * Math.PI / 180, FE = 200000;
+  const e4 = e2 * e2, e6 = e4 * e2;
+  const M = p => a * ((1 - e2 / 4 - 3 * e4 / 64 - 5 * e6 / 256) * p - (3 * e2 / 8 + 3 * e4 / 32 + 45 * e6 / 1024) * Math.sin(2 * p) + (15 * e4 / 256 + 45 * e6 / 1024) * Math.sin(4 * p) - (35 * e6 / 3072) * Math.sin(6 * p));
+  const mu = (M(lat0) + (y - FN)) / (a * (1 - e2 / 4 - 3 * e4 / 64 - 5 * e6 / 256)), e1 = (1 - Math.sqrt(1 - e2)) / (1 + Math.sqrt(1 - e2));
+  const p1 = mu + (3 * e1 / 2 - 27 * e1 ** 3 / 32) * Math.sin(2 * mu) + (21 * e1 ** 2 / 16 - 55 * e1 ** 4 / 32) * Math.sin(4 * mu) + (151 * e1 ** 3 / 96) * Math.sin(6 * mu) + (1097 * e1 ** 4 / 512) * Math.sin(8 * mu);
+  const s1 = Math.sin(p1), c1 = Math.cos(p1), t1 = Math.tan(p1), C1 = ep2 * c1 * c1, T1 = t1 * t1, N1 = a / Math.sqrt(1 - e2 * s1 * s1), R1 = a * (1 - e2) / Math.pow(1 - e2 * s1 * s1, 1.5), D = (x - FE) / N1;
+  const lat = p1 - (N1 * t1 / R1) * (D * D / 2 - (5 + 3 * T1 + 10 * C1 - 4 * C1 * C1 - 9 * ep2) * D ** 4 / 24 + (61 + 90 * T1 + 298 * C1 + 45 * T1 * T1 - 252 * ep2 - 3 * C1 * C1) * D ** 6 / 720);
+  const lon = lon0 + (D - (1 + 2 * T1 + C1) * D ** 3 / 6 + (5 - 2 * C1 + 28 * T1 - 3 * C1 * C1 + 8 * ep2 + 24 * T1 * T1) * D ** 5 / 120) / c1;
+  return [lat * 180 / Math.PI, lon * 180 / Math.PI];
+}
+const km = (a, b, c, d) => Math.hypot((a - c) * 111, (b - d) * 88.7);
+const inKr = c => c && c[0] > 32.9 && c[0] < 39 && c[1] > 124 && c[1] < 132;
+
+/* ---------- 심평원 참고자료: 행안부 자료에 위치가 없을 때 보충, 종별·홈페이지 보충 ---------- */
+let REF = null;
+const addrKey = a => String(a || '').split(',')[0].replace(/\(.*?\)/g, '').replace(/\s/g, '');
+async function loadRef() {
+  REF = null;
+  try {
+    const r = await fetch('data/ref.tsv', {cache: 'no-store'}); if (!r.ok) throw new Error('HTTP ' + r.status);
+    const lines = (await r.text()).split('\n'), head = lines[0].startsWith('#') ? lines.shift().slice(1).split('\t') : [];
+    const rows = [], byName = new Map(), byAddr = new Map(), acc = {}, sg = new Map();
+    for (const l of lines) {
+      if (!l) continue; const c = l.split('\t'), o = {t: c[0], lat: +c[1], lng: +c[2], name: c[3], addr: c[4] || '', url: c[5] || ''};
+      const tk = o.addr.split(/\s+/); if (SIDO[tk[0]] && tk[1]) sg.set(tk[1], sg.has(tk[1]) && sg.get(tk[1]) !== tk[0] ? null : tk[0]);
+      o.n = normInst(o.name); o.rk = regionOf(o.addr); o.ak = addrKey(o.addr); const i = rows.push(o) - 1;
+      (byName.get(o.n) || byName.set(o.n, []).get(o.n)).push(i);
+      if (o.ak) (byAddr.get(o.ak) || byAddr.set(o.ak, []).get(o.ak)).push(i);
+      const sd = o.rk.split(' ')[0]; (acc[sd] = acc[sd] || []).push(o);
+    }
+    const cen = {};
+    for (const sd in acc) {
+      const a = acc[sd], la = a.map(v => v.lat).sort((p, q) => p - q), lo = a.map(v => v.lng).sort((p, q) => p - q), c = [la[la.length >> 1], lo[lo.length >> 1]];
+      const ds = a.map(v => km(c[0], c[1], v.lat, v.lng)).sort((p, q) => p - q);
+      cen[sd] = [c[0], c[1], ds[Math.floor(ds.length * .99)] + 30];
+    }
+    REF = {ver: head[0] || '', src: head[1] || '', rows, byName, byAddr, cen, sg};
+    log(`심평원 참고자료 ${fmt(rows.length)}곳(${REF.ver} 기준)으로 위치·종별·홈페이지를 보충합니다`);
+  } catch (e) { log(`  참고: 심평원 참고자료(data/ref.tsv)를 읽지 못해 위치 보충 없이 진행합니다 (${e.message})`); }
+}
+function pickCoord(x, y, sd, hint) {   // hint: 심평원 자료의 같은 기관(또는 같은 주소) 위치
+  let cs;
+  if (x > 124 && x < 132 && y > 32.9 && y < 39) cs = [['위경도', y, x]];
+  else if (y > 124 && y < 132 && x > 32.9 && x < 39) cs = [['위경도', x, y]];
+  else cs = [['5174', ...tm5174ToWgs84(x, y)], ['5186', ...tmGrs80ToWgs84(x, y, 600000)], ['5181', ...tmGrs80ToWgs84(x, y, 500000)]];
+  cs = cs.filter(c => inKr([c[1], c[2]]));
+  if (!cs.length) return null;
+  if (hint && cs.length > 1) {   // 좌표 형식이 애매하면 심평원 위치와 가까운 쪽을 고름
+    const d = cs.map(c => km(hint.lat, hint.lng, c[1], c[2])), i = d.indexOf(Math.min(...d));
+    if (d[i] < 2 && d[0] > 5) return cs[i];
+  }
+  const C = REF && REF.cen[sd];
+  if (C) for (const c of cs) if (km(C[0], C[1], c[1], c[2]) <= C[2]) return c;
+  return cs[0];
+}
+function refHint(name, addr) {   // 좌표 형식 판별용: 같은 시군구의 같은 이름, 없으면 같은 주소
+  if (!REF) return null;
+  const rk = regionOf(addr), ak = addrKey(addr);
+  const c = (REF.byName.get(normInst(name)) || []).map(i => REF.rows[i]).filter(o => o.rk === rk);
+  if (c.length) return c.find(o => o.ak === ak) || c[0];
+  const a = ak && REF.byAddr.get(ak); return a && a.length ? REF.rows[a[0]] : null;
+}
+function refFind(name, addr, lat, lng) {
+  if (!REF) return null;
+  const c = (REF.byName.get(normInst(name)) || []).map(i => REF.rows[i]);
+  if (lat != null) { let b = null, bd = 1; for (const o of c) { const d = km(lat, lng, o.lat, o.lng); if (d < bd) { bd = d; b = o; } } return b ? {o: b, how: 'name'} : null; }
+  const rk = regionOf(addr), ak = addrKey(addr), same = c.filter(o => o.rk === rk);
+  if (same.length) return {o: same.find(o => o.ak === ak) || same[0], how: 'name'};
+  const a = ak && REF.byAddr.get(ak); if (a && a.length) return {o: REF.rows[a[0]], how: 'addr'};
+  return null;
+}
+let STAT = {}, MISSING = new Map();
+const bump = k => { STAT[k] = (STAT[k] || 0) + 1; };
 const normInst = s => String(s || '').replace(/\(.*?\)|\[.*?\]/g, '').replace(/학교법인|의료법인|재단법인|사회복지법인|사단법인|\s/g, '');
 function lcs(a, b) { let best = 0; const dp = new Array(b.length + 1).fill(0); for (let i = 1; i <= a.length; i++) { let prev = 0; for (let j = 1; j <= b.length; j++) { const tmp = dp[j]; dp[j] = a[i - 1] === b[j - 1] ? prev + 1 : 0; if (dp[j] > best) best = dp[j]; prev = tmp; } } return best; }
 function isTop(name, lat, lng) {
@@ -331,7 +405,8 @@ function isTop(name, lat, lng) {
   for (const [tn, tla, tlo] of TOP) { if (Math.abs(tla - lat) > .005 || Math.abs(tlo - lng) > .006) continue; const m = normInst(tn); if (n.includes(m) || m.includes(n) || lcs(n, m) >= 4) return true; }
   return false;
 }
-const UNKNOWN_TYPES = {};
+let UNKNOWN_TYPES = {};
+const UNKNOWN_TYPES_RESET = () => { UNKNOWN_TYPES = {}; };
 function moisType(r, api) {
   const n = String(r.MDLCR_INST_BTP_NM || r.BZSTAT_SE_NM || '').replace(/\s/g, '');
   const M = {'종합병원':'B','병원':'C','요양병원':'D','정신병원':'E','치과병원':'F','한방병원':'G','의원':'H','치과의원':'I','한의원':'J','보건소':'K','보건지소':'L','보건진료소':'M','보건의료원':'N','조산원':'O','부속의원':'H'};
@@ -345,7 +420,9 @@ function moisType(r, api) {
   return api === 'H' ? 'C' : 'H';
 }
 function regionOf(addr) {
-  const t = String(addr || '').trim().split(/\s+/), sd = SIDO[t[0]] || t[0] || '';
+  const t = String(addr || '').trim().split(/\s+/);
+  if (!SIDO[t[0]] && REF && REF.sg.get(t[0])) t.unshift(REF.sg.get(t[0]));
+  const sd = SIDO[t[0]] || t[0] || '';
   if (sd === '세종') return '세종';
   let sg = t[1] || '';
   if (/시$/.test(sg) && /구$/.test(t[2] || '')) sg = sg.replace(/시$/, '') + t[2];
@@ -357,14 +434,26 @@ function emdOf(lot, road) {
   const m = String(road || '').match(/\(([^),]+)/); return m ? m[1].trim() : '';
 }
 const ymd = v => String(v || '').replace(/-/g, '').slice(0, 8);
-let SKIPPED = 0;
-function rowFromMois(r, api) {
+function rowFromMois(r, api, prev = null) {
+  const name = r.BPLC_NM || '', addr = r.ROAD_NM_ADDR || r.LOTNO_ADDR || '', region = regionOf(addr), sd = region.split(' ')[0];
   const x = parseFloat(r.CRD_INFO_X), y = parseFloat(r.CRD_INFO_Y);
-  if (!isFinite(x) || !isFinite(y) || (x === 0 && y === 0)) { SKIPPED++; return null; }   // 제주 남쪽은 y가 음수일 수 있음
-  const [lat, lng] = tm5174ToWgs84(x, y);
-  if (!(lat > 32.9 && lat < 39 && lng > 124 && lng < 132)) { SKIPPED++; return null; }
-  let t = moisType(r, api);
-  const name = r.BPLC_NM || '';
+  let lat = null, lng = null;
+  if (isFinite(x) && isFinite(y) && !(x === 0 && y === 0)) {   // 제주 남쪽은 y가 음수일 수 있음
+    const c = pickCoord(x, y, sd, refHint(name, addr));
+    if (c) { lat = c[1]; lng = c[2]; bump(c[0] === '5174' ? '원본 좌표' : `원본 좌표(${c[0]} 형식)`); } else bump('원본 좌표 이상');
+  } else bump('원본 좌표 없음');
+  const ref = refFind(name, addr, lat, lng);
+  if (lat == null) {
+    if (ref) { lat = ref.o.lat; lng = ref.o.lng; bump(ref.how === 'name' ? '심평원 같은 기관 위치로 보충' : '심평원 같은 주소 위치로 보충'); }
+    else if (prev && prev.lat !== '' && isFinite(+prev.lat)) { lat = +prev.lat; lng = +prev.lng; bump('이전 지도 위치 유지'); }
+    else { MISSING.set(r.MNG_NO, [name, addr, r.CRD_INFO_X || '', r.CRD_INFO_Y || '']); return null; }
+  }
+  MISSING.delete(r.MNG_NO);
+  let t = moisType(r, api), url = '';
+  if (ref && ref.how === 'name') {
+    if ('ABCDEFG'.includes(t) && 'ABCDEFG'.includes(ref.o.t) && ref.o.t !== t) { t = ref.o.t; bump('종별 심평원 기준 보정'); }
+    url = ref.o.url;
+  }
   if ((t === 'B' || t === 'C') && isTop(name, lat, lng)) t = 'A';
   const subs = String(r.MDEXM_SBJCT_CN_NM || '').split(/\s*,\s*/).filter(Boolean);
   let spec = '', g = '';
@@ -373,11 +462,10 @@ function rowFromMois(r, api) {
     if (sp.length) { spec = sp.join('|'); g = t === 'H' ? '0' : ''; }
     else if (t === 'H') { const med = subs.filter(v => MED.has(v)); if (med.length === 1) { spec = med[0]; g = '1'; } else g = '2'; }
   }
-  const addr = r.ROAD_NM_ADDR || r.LOTNO_ADDR || '';
-  return {key: r.MNG_NO, t, lat, lng, name, spec, g, region: regionOf(addr || r.LOTNO_ADDR), emd: emdOf(r.LOTNO_ADDR, r.ROAD_NM_ADDR),
-          addr, tel: r.TELNO || '', url: '', estb: ymd(r.LCPMT_YMD), dr: r.HCWKR_CNT || '', sdr: '', subs: 'IJ'.includes(t) ? '' : subs.join(',')};
+  return {key: r.MNG_NO, t, lat, lng, name, spec, g, region, emd: emdOf(r.LOTNO_ADDR, r.ROAD_NM_ADDR),
+          addr, tel: r.TELNO || '', url, estb: ymd(r.LCPMT_YMD), dr: r.HCWKR_CNT || '', sdr: '', subs: 'IJ'.includes(t) ? '' : subs.join(',')};
 }
-function buildRows(rows, syncedAt, note = '') {
+function buildRows(rows, syncedAt, keepNote = '', refVer = '') {
   const regions = [], ridx = new Map(), core = [], detail = [], cnt = {};
   for (const r of rows.values()) {
     let ri = ridx.get(r.region); if (ri === undefined) { ri = regions.length; ridx.set(r.region, ri); regions.push(r.region); }
@@ -387,9 +475,12 @@ function buildRows(rows, syncedAt, note = '') {
     cnt[r.t] = (cnt[r.t] || 0) + 1;
   }
   const d = new Date(), baseDate = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-  const meta = {baseDate, source: MOIS_SOURCE, built: `${baseDate} ${pad(d.getHours())}:${pad(d.getMinutes())}`, count: core.length, byType: cnt, regions, skipped: SKIPPED, syncedAt, drLabel: '의료인 수', estbLabel: '인허가일'};
-  if (note) meta.note = note;
-  return {core: core.join('\n'), detail: detail.join('\n'), meta: JSON.stringify(meta), count: core.length, baseDate};
+  const meta = {baseDate, source: MOIS_SOURCE, built: `${baseDate} ${pad(d.getHours())}:${pad(d.getMinutes())}`, count: core.length, byType: cnt, regions, syncedAt, drLabel: '의료인 수', estbLabel: '인허가일'};
+  meta.refVer = refVer; meta.missing = MISSING.size; if (keepNote) meta.keepNote = keepNote;
+  const nt = [keepNote, MISSING.size ? `행안부 자료에 위치 정보가 없고 심평원 자료에서도 위치를 찾지 못한 ${fmt(MISSING.size)}곳은 지도에서 빠져 있습니다.` : ''].filter(Boolean).join(' ');
+  if (nt) meta.note = nt;
+  const miss = ['#관리번호\t기관명\t주소\t원본X\t원본Y', ...[...MISSING].map(([k, v]) => [k, ...v].map(clean).join('\t'))].join('\n');
+  return {core: core.join('\n'), detail: detail.join('\n'), meta: JSON.stringify(meta), missing: miss, count: core.length, baseDate};
 }
 async function loadSiteRows(allowNoKey = false) {
   const [ct, dt] = await Promise.all([fetch('data/core.tsv', {cache: 'no-store'}).then(r => r.text()), fetch('data/detail.tsv', {cache: 'no-store'}).then(r => r.text())]);
@@ -423,24 +514,30 @@ async function applyChanges0(key, rows, sinceMs, f0, f1) {
     const lst = await fetchTask(key, k, {returnType: 'json', 'cond[DAT_UPDT_PNT::GTE]': since}, lab, pickMois, (n, tot) => { if (tot > (window.__TEST_MANY || 30000)) { stopFlag = true; TOO_MANY = lab; } step(`바뀐 것 받는 중 · ${lab} ${fmt(n)}/${fmt(tot)}`, f0 + (f1 - f0) * (api === 'H' ? .3 : 1) * n / Math.max(1, tot)); }, src);
     for (const r of lst.items) {
       if (!r.MNG_NO) continue;
-      if (r.SALS_STTS_CD === '01' && r.DAT_UPDT_SE !== 'D') { const row = rowFromMois(r, api); if (!row) continue; rows.has(r.MNG_NO) ? upd++ : add++; rows.set(r.MNG_NO, row); }
-      else if (rows.delete(r.MNG_NO)) del++;
+      if (r.SALS_STTS_CD === '01' && r.DAT_UPDT_SE !== 'D') { const row = rowFromMois(r, api, rows.get(r.MNG_NO)); if (!row) continue; rows.has(r.MNG_NO) ? upd++ : add++; rows.set(r.MNG_NO, row); }
+      else { MISSING.delete(r.MNG_NO); if (rows.delete(r.MNG_NO)) del++; }
     }
   }
   log(`  ${since.slice(0, 4)}-${since.slice(4, 6)}-${since.slice(6, 8)} 이후 바뀐 것 반영: 새로 추가 ${fmt(add)} · 내용 변경 ${fmt(upd)} · 폐업 등으로 제외 ${fmt(del)}`);
 }
 async function runMois(c) {
   const st = await getState();
-  const inc = !!(CUR && CUR.syncedAt && /행정안전부/.test(CUR.source || '') && !st.tasks.mH);
+  step('2/4 심평원 참고자료 읽는 중', .015);
+  STAT = {}; MISSING = new Map(); UNKNOWN_TYPES_RESET();
+  await loadRef();
+  const refNew = !!(REF && CUR && CUR.refVer !== REF.ver);
+  const inc = !!(CUR && CUR.syncedAt && /행정안전부/.test(CUR.source || '') && !st.tasks.mH && !refNew);
+  if (refNew && CUR && CUR.syncedAt && !st.tasks.mH) log(`심평원 참고자료(${REF.ver} 기준)가 새로 반영되어, 위치 보충을 위해 이번에는 전체를 다시 받습니다`);
   step('2/4 행안부 접속 확인', .02);
   let probe;
   for (;;) { try { probe = await call(c.key, {pageNo: 1, numOfRows: 1, returnType: 'json'}, 45000, MOIS.clin); break; } catch (e) { if (canWait(e)) { await waitLong('접속 확인'); continue; } if (PERSIST && e instanceof ApiError && LIMIT.has(e.code)) { await waitTomorrow('접속 확인'); continue; } throw e; } }
   log(`행안부 접속 정상 - 의원 인허가 ${fmt(probe.total)}건(폐업 포함)`);
-  SKIPPED = 0; let rows, syncedAt, note = inc ? (CUR.note || '') : '';
+  let rows, syncedAt, note = inc ? (CUR.keepNote || '') : '';
   if (inc) {
     log(`지금 지도는 행안부 데이터(${CUR.baseDate})라서 바뀐 것만 받습니다`);
     step('3/4 지금 지도 데이터 읽는 중', .05);
     rows = await loadSiteRows(); syncedAt = st.started;
+    try { const mt = await (await fetch('data/missing.tsv', {cache: 'no-store'})).text(); if (!/^\s*</.test(mt)) for (const l of mt.split('\n')) { const c = l.split('\t'); if (c[0] && c[0][0] !== '#') MISSING.set(c[0], c.slice(1)); } } catch (e) {}
     await applyChanges(c.key, rows, CUR.syncedAt - 3 * 864e5, .1, .9);
     if (rows.size < CUR.count * .9) throw new Error(`바뀐 것을 반영한 결과(${fmt(rows.size)}곳)가 지금(${fmt(CUR.count)}곳)보다 10% 넘게 적어 멈춥니다. 기존 데이터는 그대로입니다.`);
   } else {
@@ -467,9 +564,11 @@ async function runMois(c) {
   }
   const ut = Object.entries(UNKNOWN_TYPES); if (ut.length) log('  참고: 처음 보는 종별 ' + ut.map(([k, v]) => `${k || '(빈칸)'} ${v}`).join(', '));
   step('4/4 지도 데이터 만들고 GitHub에 올리는 중', .94);
-  const out = buildRows(rows, syncedAt, note);
-  log(`지도 데이터 ${fmt(out.count)}곳 생성 (좌표 없음 등 제외 ${fmt(SKIPPED)}곳)`);
-  const sha = await commitFiles(c.token, c.repo, c.branch, [['data/core.tsv', out.core], ['data/detail.tsv', out.detail], ['data/meta.json', out.meta]], `데이터 갱신 ${out.baseDate} (행정안전부 인허가 데이터${inc ? ', 바뀐 것만' : ''})`);
+  const out = buildRows(rows, syncedAt, note, REF ? REF.ver : (inc ? CUR.refVer || '' : ''));
+  const sv = Object.entries(STAT); if (sv.length) log('  위치 확인: ' + sv.map(([k, v]) => `${k} ${fmt(v)}`).join(' · '));
+  log(`지도 데이터 ${fmt(out.count)}곳 생성 · 위치를 찾지 못해 빠진 곳 ${fmt(MISSING.size)}곳`);
+  if (MISSING.size) log('  빠진 곳 예: ' + [...MISSING.values()].slice(0, 5).map(v => `${v[0]}(${String(v[1]).split(' ').slice(0, 3).join(' ')})`).join(', ') + ' - 전체 목록은 data/missing.tsv');
+  const sha = await commitFiles(c.token, c.repo, c.branch, [['data/core.tsv', out.core], ['data/detail.tsv', out.detail], ['data/meta.json', out.meta], ['data/missing.tsv', out.missing]], `데이터 갱신 ${out.baseDate} (행정안전부 인허가 데이터${inc ? ', 바뀐 것만' : ''})`);
   return {sha, out};
 }
 
