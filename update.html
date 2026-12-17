@@ -159,13 +159,23 @@ function parseHira(txt) {
   if (doc.getElementsByTagName('parsererror').length) throw new NetError('XML이 아닌 응답: ' + txt.slice(0, 150));
   const tx = n => (doc.getElementsByTagName(n)[0]?.textContent || '').trim();
   const code = tx('resultCode') || tx('returnReasonCode');
+  if (!code && doc.getElementsByTagName('cmmMsgHeader').length) throw gatewayError({errMsg: tx('errMsg'), returnAuthMsg: tx('returnAuthMsg')}, txt);
   if (NODATA.has(code)) return {items: [], total: 0};
   if (!OKC.has(code)) throw new ApiError(code, (tx('resultMsg') || tx('errMsg') || tx('returnAuthMsg') || txt.slice(0, 150)).slice(0, 200));
   const items = [...doc.getElementsByTagName('item')].map(it => { const o = {}; for (const c of it.children) o[c.tagName] = (c.textContent || '').trim(); return o; });
   return {items, total: +(tx('totalCount') || 0)};
 }
+const GW_CODES = [[/LIMITED_NUMBER_OF_SERVICE_REQUESTS|EXCEEDS/i, '22'], [/SERVICE_KEY_IS_NOT_REGISTERED|UNREGISTERED|NOT_REGISTERED/i, '30'], [/DEADLINE_HAS_EXPIRED/i, '31'], [/UNREGISTERED_IP/i, '32'], [/NO_OPENAPI_SERVICE|SERVICE_ACCESS_DENIED/i, '20'], [/TEMPORARILY_DISABLE|HTTP_ERROR|APPLICATION_ERROR|DB_ERROR|TIMEOUT/i, '99']];
+function gatewayError(h, txt) {   // 포털 게이트웨이 오류(OpenAPI_ServiceResponse / cmmMsgHeader) - JSON·XML 모두
+  const msg = String(h.errMsg || '') + ' ' + String(h.returnAuthMsg || '');
+  let code = String(h.returnReasonCode ?? '').trim();
+  if (!code) { const m = GW_CODES.find(([re]) => re.test(msg)); code = m ? m[1] : '?'; }
+  return new ApiError(code, (msg.trim() || txt.slice(0, 150)).slice(0, 200));
+}
 function parseMois(txt) {
   let j; try { j = JSON.parse(txt); } catch (e) { return parseHira(txt); }   // 포털 게이트웨이 오류는 XML로 올 수 있음
+  const gw = j.OpenAPI_ServiceResponse || (j.cmmMsgHeader && j);
+  if (gw) throw gatewayError(gw.cmmMsgHeader || {}, txt);
   const R = j.response || j, h = R.header || {}, code = String(h.resultCode ?? '').trim();
   if (NODATA.has(code)) return {items: [], total: 0};
   if (!OKC.has(code)) throw new ApiError(code || '?', String(h.resultMsg || txt.slice(0, 150)).slice(0, 200));
@@ -348,7 +358,7 @@ async function loadRef() {
     const lines = (await r.text()).split('\n'), head = lines[0].startsWith('#') ? lines.shift().slice(1).split('\t') : [];
     const rows = [], byName = new Map(), byAddr = new Map(), acc = {}, sg = new Map();
     for (const l of lines) {
-      if (!l) continue; const c = l.split('\t'), o = {t: c[0], lat: +c[1], lng: +c[2], name: c[3], addr: c[4] || '', url: c[5] || ''};
+      if (!l) continue; const c = l.split('\t'), o = {t: c[0], lat: +c[1], lng: +c[2], name: c[3], addr: c[4] || '', url: c[5] || '', ob: c[6] || ''};
       const tk = o.addr.split(/\s+/); if (SIDO[tk[0]] && tk[1]) sg.set(tk[1], sg.has(tk[1]) && sg.get(tk[1]) !== tk[0] ? null : tk[0]);
       o.n = normInst(o.name); o.rk = regionOf(o.addr); o.ak = addrKey(o.addr); const i = rows.push(o) - 1;
       (byName.get(o.n) || byName.set(o.n, []).get(o.n)).push(i);
@@ -361,8 +371,9 @@ async function loadRef() {
       const ds = a.map(v => km(c[0], c[1], v.lat, v.lng)).sort((p, q) => p - q);
       cen[sd] = [c[0], c[1], ds[Math.floor(ds.length * .99)] + 30];
     }
-    REF = {ver: head[0] || '', src: head[1] || '', rows, byName, byAddr, cen, sg};
-    log(`심평원 참고자료 ${fmt(rows.length)}곳(${REF.ver} 기준)으로 위치·종별·홈페이지를 보충합니다`);
+    const hasOb = /ob=/.test(head[3] || '');
+    REF = {ver: (head[0] || '') + (hasOb ? '+ob' : ''), base: head[0] || '', src: head[1] || '', rows, byName, byAddr, cen, sg};
+    log(`심평원 참고자료 ${fmt(rows.length)}곳(${REF.base} 기준)으로 위치·종별·홈페이지${hasOb ? '·산부인과 세부(분만·난임)' : ''}를 보충합니다`);
   } catch (e) { log(`  참고: 심평원 참고자료(data/ref.tsv)를 읽지 못해 위치 보충 없이 진행합니다 (${e.message})`); }
 }
 function pickCoord(x, y, sd, hint) {   // hint: 심평원 자료의 같은 기관(또는 같은 주소) 위치
@@ -449,10 +460,10 @@ function rowFromMois(r, api, prev = null) {
     else { MISSING.set(r.MNG_NO, [name, addr, r.CRD_INFO_X || '', r.CRD_INFO_Y || '']); return null; }
   }
   MISSING.delete(r.MNG_NO);
-  let t = moisType(r, api), url = '';
+  let t = moisType(r, api), url = '', ob = '';
   if (ref && ref.how === 'name') {
     if ('ABCDEFG'.includes(t) && 'ABCDEFG'.includes(ref.o.t) && ref.o.t !== t) { t = ref.o.t; bump('종별 심평원 기준 보정'); }
-    url = ref.o.url;
+    url = ref.o.url; ob = ref.o.ob || 'x';   // x: 심평원 자료와 연결됐고 분만실·난임시술 등록 없음
   }
   if ((t === 'B' || t === 'C') && isTop(name, lat, lng)) t = 'A';
   const subs = String(r.MDEXM_SBJCT_CN_NM || '').split(/\s*,\s*/).filter(Boolean);
@@ -461,8 +472,10 @@ function rowFromMois(r, api, prev = null) {
     const sp = nameSpecs(name);
     if (sp.length) { spec = sp.join('|'); g = t === 'H' ? '0' : ''; }
     else if (t === 'H') { const med = subs.filter(v => MED.has(v)); if (med.length === 1) { spec = med[0]; g = '1'; } else g = '2'; }
+    // 분만실·난임시술 기관인데 이름·신고 과목으로 산부인과가 정해지지 않은 의원(예: OO여성의원)은 산부인과로
+    if (t === 'H' && /[DIA]/.test(ob) && !spec.split('|').includes('산부인과') && (g === '2' || subs.includes('산부인과'))) { spec = spec ? spec + '|산부인과' : '산부인과'; if (g === '2') g = '3'; bump('산부인과 분류 보충(분만·난임)'); }
   }
-  return {key: r.MNG_NO, t, lat, lng, name, spec, g, region, emd: emdOf(r.LOTNO_ADDR, r.ROAD_NM_ADDR),
+  return {key: r.MNG_NO, t, lat, lng, name, spec, g, region, ob, emd: emdOf(r.LOTNO_ADDR, r.ROAD_NM_ADDR),
           addr, tel: r.TELNO || '', url, estb: ymd(r.LCPMT_YMD), dr: r.HCWKR_CNT || '', sdr: '', subs: 'IJ'.includes(t) ? '' : subs.join(',')};
 }
 function buildRows(rows, syncedAt, keepNote = '', refVer = '') {
@@ -470,13 +483,13 @@ function buildRows(rows, syncedAt, keepNote = '', refVer = '') {
   for (const r of rows.values()) {
     let ri = ridx.get(r.region); if (ri === undefined) { ri = regions.length; ridx.set(r.region, ri); regions.push(r.region); }
     const la = typeof r.lat === 'number' ? r.lat.toFixed(6) : r.lat, lo = typeof r.lng === 'number' ? r.lng.toFixed(6) : r.lng;
-    core.push([r.t, la, lo, clean(r.name), r.spec, r.g, String(ri), clean(r.emd), clean(r.key)].join('\t'));
+    core.push([r.t, la, lo, clean(r.name), r.spec, r.g, String(ri), clean(r.emd), clean(r.key), clean(r.ob || '')].join('\t'));
     detail.push([clean(r.addr), clean(r.tel), clean(r.url), clean(r.estb), clean(r.dr), clean(r.sdr), clean(r.subs)].join('\t'));
     cnt[r.t] = (cnt[r.t] || 0) + 1;
   }
   const d = new Date(), baseDate = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
   const meta = {baseDate, source: MOIS_SOURCE, built: `${baseDate} ${pad(d.getHours())}:${pad(d.getMinutes())}`, count: core.length, byType: cnt, regions, syncedAt, drLabel: '의료인 수', estbLabel: '인허가일'};
-  meta.refVer = refVer; meta.missing = MISSING.size; if (keepNote) meta.keepNote = keepNote;
+  meta.refVer = refVer; if (/\+ob$/.test(refVer)) meta.obBase = refVer.replace(/\+ob$/, ''); meta.missing = MISSING.size; if (keepNote) meta.keepNote = keepNote;
   const nt = [keepNote, MISSING.size ? `행안부 자료에 위치 정보가 없고 심평원 자료에서도 위치를 찾지 못한 ${fmt(MISSING.size)}곳은 지도에서 빠져 있습니다.` : ''].filter(Boolean).join(' ');
   if (nt) meta.note = nt;
   const miss = ['#관리번호\t기관명\t주소\t원본X\t원본Y', ...[...MISSING].map(([k, v]) => [k, ...v].map(clean).join('\t'))].join('\n');
@@ -489,7 +502,7 @@ async function loadSiteRows(allowNoKey = false) {
     const c = cl[i].split('\t'), d = (dl[i] || '').split('\t');
     if (!c[8] && !allowNoKey) throw new Error('지금 지도 데이터에 관리번호가 없어 바뀐 것만 받을 수 없습니다. "처음부터 다시 받기"로 전체를 받아 주세요.');
     const k = c[8] || 'KEEP' + i;
-    rows.set(k, {key: k, t: c[0], lat: c[1], lng: c[2], name: c[3], spec: c[4], g: c[5], region: CUR.regions[+c[6]] || '기타', emd: c[7] || '',
+    rows.set(k, {key: k, t: c[0], lat: c[1], lng: c[2], name: c[3], spec: c[4], g: c[5], region: CUR.regions[+c[6]] || '기타', emd: c[7] || '', ob: c[9] || '',
                     addr: d[0] || '', tel: d[1] || '', url: d[2] || '', estb: d[3] || '', dr: d[4] || '', sdr: d[5] || '', subs: d[6] || ''});
   }
   return rows;
@@ -527,7 +540,7 @@ async function runMois(c) {
   await loadRef();
   const refNew = !!(REF && CUR && CUR.refVer !== REF.ver);
   const inc = !!(CUR && CUR.syncedAt && /행정안전부/.test(CUR.source || '') && !st.tasks.mH && !refNew);
-  if (refNew && CUR && CUR.syncedAt && !st.tasks.mH) log(`심평원 참고자료(${REF.ver} 기준)가 새로 반영되어, 위치 보충을 위해 이번에는 전체를 다시 받습니다`);
+  if (refNew && CUR && CUR.syncedAt && !st.tasks.mH) log(`심평원 참고자료(${REF.base} 기준)가 새로 반영되어, 보충 정보를 모두 반영하기 위해 이번에는 전체를 다시 받습니다`);
   step('2/4 행안부 접속 확인', .02);
   let probe;
   for (;;) { try { probe = await call(c.key, {pageNo: 1, numOfRows: 1, returnType: 'json'}, 45000, MOIS.clin); break; } catch (e) { if (canWait(e)) { await waitLong('접속 확인'); continue; } if (PERSIST && e instanceof ApiError && LIMIT.has(e.code)) { await waitTomorrow('접속 확인'); continue; } throw e; } }

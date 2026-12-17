@@ -92,6 +92,7 @@ aside{overflow-y:auto;border-right:1px solid var(--line);padding:14px 14px 40px;
     <div class="tchips" id="resTypes"></div>
     <h2 style="margin-top:12px">의원 진료과목별 <span class="res-sub" id="barNote">(막대를 누르면 목록이 그 과목만 보입니다)</span></h2>
     <div class="bars" id="resBars"></div>
+    <p class="res-sub" id="obNote" hidden></p>
     <div id="lookupMsg"></div>
   </section>
 
@@ -113,7 +114,10 @@ details.sec summary{font-weight:700;font-size:14px;cursor:pointer;min-height:28p
       <div class="fgh"><span>의원 진료과목</span><span><button type="button" id="gAll">모두</button><button type="button" id="gNone">해제</button></span></div>
       <div class="chips" id="grpChips"></div>
       <div class="chips sub" id="painChips" aria-label="통증 세부 과목"></div>
+      <div class="chips sub" id="obChips" aria-label="산부인과 세부"></div>
       <p class="hint">의원명에 과목이 있으면 그 과목으로, 'OO의원'처럼 없으면 신고 과목이 하나뿐일 때 그 과목으로 분류합니다. 나머지 일반의원은 검색할 때 카카오맵에 표시된 대표 과목으로 확인합니다.</p>
+      <p class="hint" id="etcHint"></p>
+      <p class="hint" id="obHint" hidden></p>
     </div>
   </details>
 
@@ -239,6 +243,8 @@ const GROUPS = ['가정의학과','내과','소아청소년과','이비인후과
 const GSHORT = {가정의학과:'가정의학',내과:'내과',소아청소년과:'소아청소년',이비인후과:'이비인후',비뇨의학과:'비뇨의학',산부인과:'산부인과',외과:'외과',안과:'안과',피부과:'피부과',성형외과:'성형외과',응급의학과:'응급의학',정신건강의학과:'정신건강',통증:'통증',기타:'기타',일반의원:'일반의원'};
 const PAIN = ['정형외과','신경외과','재활의학과','마취통증의학과','신경과','통증(과목 미표기)'];
 const PSHORT = {정형외과:'정형외과',신경외과:'신경외과',재활의학과:'재활의학',마취통증의학과:'마취통증',신경과:'신경과','통증(과목 미표기)':'통증'};
+const OBS = ['분만', '난임', '부인과', '세부 미확인'];
+const OBLABEL = {분만: '분만(분만실 있음)', 난임: '난임(시술기관)', 부인과: '부인과(분만·난임 없음)', '세부 미확인': '세부 미확인'};
 const DIRECT = new Set(GROUPS.slice(0, 12));
 const sub2g = s => DIRECT.has(s) ? s : PAIN.includes(s) ? '통증' : '기타';
 const KW = [['정신건강의학과','정신건강의학과'],['신경정신과','정신건강의학과'],['정신과','정신건강의학과'],['소아청소년과','소아청소년과'],['소아과','소아청소년과'],['이비인후과','이비인후과'],['비뇨의학과','비뇨의학과'],['비뇨기과','비뇨의학과'],['비뇨','비뇨의학과'],['산부인과','산부인과'],['가정의학과','가정의학과'],['재활의학과','재활의학과'],['마취통증의학과','마취통증의학과'],['통증의학과','마취통증의학과'],['정형외과','정형외과'],['신경외과','신경외과'],['성형외과','성형외과'],['흉부외과','심장혈관흉부외과'],['외과','외과'],['신경과','신경과'],['응급의학과','응급의학과'],['영상의학과','영상의학과'],['진단검사의학과','진단검사의학과'],['직업환경의학과','직업환경의학과'],['예방의학과','예방의학과'],['핵의학과','핵의학과'],['병리과','병리과'],['방사선종양학과','방사선종양학과'],['결핵과','결핵과'],['내과','내과'],['피부과','피부과'],['안과','안과'],['통증','통증(과목 미표기)']];
@@ -250,28 +256,40 @@ function specsFromText(t) {
 }
 
 /* ---------- 상태 ---------- */
-let N = 0, T = [], LAT, LNG, NAME = [], SPEC = [], GEN = [], REG, EMD = [], META = null, DETAIL = null;
+let N = 0, T = [], LAT, LNG, NAME = [], SPEC = [], GEN = [], REG, EMD = [], OB = [], META = null, DETAIL = null;
 let VIS, SD = [], SG = [], EG = [], EIDX;           // 시군구·읍면동 묶음
 const RES = new Map();                      // 일반의원 카카오 조회 결과(이번 화면에서만 사용, 저장 안 함)
-const F = {types: new Set(Object.keys(TNAME)), groups: new Set(GROUPS), pain: new Set(PAIN)};
+const F = {types: new Set(Object.keys(TNAME)), groups: new Set(GROUPS), pain: new Set(PAIN), ob: new Set(OBS)};
 let E = null, C = null, RAD = 500, NEAR = [], LISTG = null, SEL = -1, shown = 0;
 const RADS = [300, 500, 1000, 2000];
 
 const specsOf = i => { if (GEN[i] === '2') { const r = RES.get(i); return r && r.specs.length ? r.specs : null; } return SPEC[i]; };
 function groupsOf(i) { if (T[i] !== 'H') return []; const s = specsOf(i); return s ? [...new Set(s.map(sub2g))] : ['일반의원']; }
+function obCats(i) {   // 심평원 시설정보(분만실)·특수진료정보(난임시술) 기준
+  const o = OB[i] || ''; if (!o) return ['세부 미확인'];
+  const c = []; if (o.includes('D')) c.push('분만'); if (/[IA]/.test(o)) c.push('난임'); if (!c.length) c.push('부인과'); return c;
+}
+function obText(i) {
+  const o = OB[i] || ''; if (!o) return '';
+  const p = []; if (o.includes('D')) p.push('분만실 있음');
+  const n = [o.includes('I') ? '체외수정' : '', o.includes('A') ? '인공수정' : ''].filter(Boolean); if (n.length) p.push(`난임시술 기관(${n.join('·')})`);
+  return p.join(' · ');
+}
 function clsOf(i) { return T[i] === 'H' && !specsOf(i) ? 'u' : TCLS[T[i]]; }
 function labelOf(i) {
-  if (T[i] !== 'H') { const s = SPEC[i]; return TSHORT[T[i]] + (s && s.length ? '·' + s[0].replace('(과목 미표기)', '') : ''); }
+  if (T[i] !== 'H') { const s = SPEC[i], ob = OB[i] && OB[i] !== 'x' ? '·' + obCats(i).join('/') : ''; return TSHORT[T[i]] + (s && s.length ? '·' + s[0].replace('(과목 미표기)', '') : '') + ob; }
   const s = specsOf(i); if (!s) return '일반의원';
-  const g = sub2g(s[0]); const base = g === '통증' ? PSHORT[s[0]] : g === '기타' ? s[0] : GSHORT[g];
-  return s.length > 1 ? base + ' 외' : base;
+  const g = sub2g(s[0]); let base = g === '통증' ? PSHORT[s[0]] : g === '기타' ? s[0] : GSHORT[g];
+  const ob = s.includes('산부인과') && OB[i] && OB[i] !== 'x' ? obCats(i).join('/') : '';
+  if (ob && g === '산부인과') base += '·' + ob;
+  return (s.length > 1 ? base + ' 외' : base) + (ob && g !== '산부인과' ? ` (${ob})` : '');
 }
 function visible(i) {
   if (!F.types.has(T[i])) return false;
   if (T[i] !== 'H') return true;
   const s = specsOf(i);
   if (!s) return F.groups.has('일반의원');
-  for (const x of s) { const g = sub2g(x); if (g === '통증' ? F.groups.has('통증') && F.pain.has(x) : F.groups.has(g)) return true; }
+  for (const x of s) { const g = sub2g(x); if (g === '통증' ? F.groups.has('통증') && F.pain.has(x) : g === '산부인과' ? F.groups.has(g) && obCats(i).some(c => F.ob.has(c)) : F.groups.has(g)) return true; }
   return false;
 }
 function recomputeVis() {
@@ -532,6 +550,9 @@ function renderResults() {
   for (const x of NEAR) if (T[x.i] === 'H') for (const g of groupsOf(x.i)) gc[g]++;
   const mx = Math.max(1, ...Object.values(gc));
   $('#resBars').innerHTML = GROUPS.map(g => `<button type="button" class="bar${gc[g] ? '' : ' zero'}${LISTG === g ? ' on' : ''}" data-g="${esc(g)}"><span>${esc(GSHORT[g])}</span><span class="tr"><span class="fl" style="display:block;width:${gc[g] / mx * 100}%"></span></span><b>${gc[g]}</b></button>`).join('');
+  const ob = {}; let obn = 0; for (const x of NEAR) if (T[x.i] === 'H' && groupsOf(x.i).includes('산부인과')) { obn++; for (const c of obCats(x.i)) ob[c] = (ob[c] || 0) + 1; }
+  $('#obNote').hidden = !obn || !(META && META.obBase);
+  $('#obNote').textContent = obn ? `산부인과 의원 ${obn}곳 중 분만 ${ob['분만'] || 0} · 난임 ${ob['난임'] || 0} · 부인과 ${ob['부인과'] || 0}` + (ob['세부 미확인'] ? ` · 세부 미확인 ${ob['세부 미확인']}` : '') + ` (심평원 ${META && META.obBase ? META.obBase.slice(0, 7).replace('-', '.') : ''} 기준, 분만·난임은 겹칠 수 있음)` : '';
   $('#barNote').textContent = LISTG ? `(목록: ${GSHORT[LISTG]}만 · 다시 누르면 전체)` : '(막대를 누르면 목록이 그 과목만 보입니다)';
   $('#listTitle').textContent = LISTG ? `목록 · ${GSHORT[LISTG]} ${items.length}곳` : `목록 ${fmtN(items.length)}곳`;
   shown = 0; $('#list').innerHTML = ''; moreList();
@@ -581,10 +602,18 @@ function srcNote(i) {
   const g = GEN[i];
   if (g === '0') return '의원명 기준';
   if (g === '1') return '신고 진료과목이 하나뿐이라 그 과목으로 분류';
+  if (g === '3') return '심평원 분만실·난임시술 정보로 산부인과 분류';
   const r = RES.get(i);
   if (!r) return E.kind === 'kakao' ? '카카오맵 대표 과목 확인 중' : '일반의원 · 카카오 지도 연결 후 대표 과목 확인';
   if (r.specs.length) return '카카오맵 표시 과목: ' + (r.cat || '').split('>').map(s => s.trim()).slice(-1)[0];
   return '카카오맵에서 과목을 확인하지 못함 · 신고 진료과목 참고';
+}
+function obRow(i, subs) {
+  const isOb = (OB[i] && OB[i] !== 'x') || (specsOf(i) || []).includes('산부인과') || /산부인과/.test(subs || '');
+  if (!isOb || !META || !META.obBase) return '';
+  const o = OB[i] || '', b = META.obBase.slice(0, 7).replace('-', '.');
+  const v = !o ? '심평원 자료와 연결되지 않아 확인하지 못함(최근 개설 등)' : o === 'x' ? '분만실·난임시술 등록 없음' : obText(i);
+  return `<dt>산부인과 세부</dt><dd>${esc(v)} <small class="hint">심평원 ${esc(b)} 기준</small></dd>`;
 }
 async function showInfo(i, quiet) {
   SEL = i; BLD = null; const d = det(i), box_ = $('#info');
@@ -602,6 +631,7 @@ async function showInfo(i, quiet) {
       <dt>${esc((META && META.estbLabel) || '개설일')}</dt><dd>${esc(estb || '-')}</dd>
       <dt>${esc((META && META.drLabel) || '의사 수')}</dt><dd>${d ? esc((d.dr || 0) + '명' + (d.sdr && +d.sdr ? ` (의과 전문의 ${d.sdr}명)` : '')) : ''}</dd>
       ${subs ? `<dt>신고 과목</dt><dd>${esc(subs)}</dd>` : ''}
+      ${obRow(i, subs)}
       ${C ? `<dt>기준점에서</dt><dd>${fmtD(dist(C.lat, C.lng, LAT[i], LNG[i]))}</dd>` : ''}
     </dl>
     <div class="links">
@@ -635,6 +665,10 @@ function buildFilters() {
   $('#typeFilters').innerHTML = TGROUPS.map(([g, ts]) => `<div class="fg"><div class="fgh"><span>${g}</span><span><button type="button" data-ta="${ts}">모두</button><button type="button" data-tn="${ts}">해제</button></span></div><div class="chips">${[...ts].map(t => `<button type="button" class="chip" data-t="${t}" aria-pressed="true"><i class="dot ${TCLS[t]}"></i>${esc(TNAME[t])}<small>${fmtN(by[t] || 0)}</small></button>`).join('')}</div></div>`).join('');
   $('#grpChips').innerHTML = GROUPS.map(g => `<button type="button" class="chip" data-g="${esc(g)}" aria-pressed="true">${esc(g === '통증' ? '통증(재활·정형·신경외·마취통증·신경)' : g === '일반의원' ? '일반의원(과목 확인 전)' : g === '기타' ? '기타 전문과' : g)}</button>`).join('');
   $('#painChips').innerHTML = PAIN.map(p => `<button type="button" class="chip" data-p="${esc(p)}" aria-pressed="true">${esc(p)}</button>`).join('');
+  const etc = [...new Set(KW.map(k => k[1]))].filter(v => sub2g(v) === '기타');
+  $('#etcHint').innerHTML = `<b>기타 전문과</b>: ${esc(etc.join('·'))}`;
+  if (META.obBase) $('#obHint').innerHTML = `<b>산부인과 세부</b>(심평원 ${esc(META.obBase.slice(0, 7).replace('-', '.'))} 기준): 분만 = 분만실 등록, 난임 = 난임시술(체외·인공수정) 기관, 부인과 = 둘 다 없음, 세부 미확인 = 이후 개설 등으로 확인 못 함. 분만실이 있어도 지금 분만을 하는지는 알 수 없습니다.`;
+  $('#obChips').innerHTML = OBS.map(p => `<button type="button" class="chip" data-ob="${esc(p)}" aria-pressed="true">${esc(OBLABEL[p])}</button>`).join('');
   syncChips();
 }
 function syncChips() {
@@ -642,6 +676,9 @@ function syncChips() {
   document.querySelectorAll('#grpChips [data-g]').forEach(b => b.setAttribute('aria-pressed', F.groups.has(b.dataset.g)));
   document.querySelectorAll('[data-p]').forEach(b => b.setAttribute('aria-pressed', F.pain.has(b.dataset.p)));
   $('#painChips').style.display = F.groups.has('통증') ? 'flex' : 'none';
+  document.querySelectorAll('[data-ob]').forEach(b => b.setAttribute('aria-pressed', F.ob.has(b.dataset.ob)));
+  $('#obChips').style.display = F.groups.has('산부인과') && META && META.obBase ? 'flex' : 'none';
+  $('#obHint').hidden = !(F.groups.has('산부인과') && META && META.obBase);
 }
 function applyFilters() { syncChips(); recomputeVis(); render(); if (C) renderResults(); }
 
@@ -673,7 +710,7 @@ async function loadData() {
   const em = new Map();
   for (let i = 0; i < N; i++) {
     const f = lines[i].split('\t');
-    T[i] = f[0]; LAT[i] = +f[1]; LNG[i] = +f[2]; NAME[i] = f[3]; SPEC[i] = f[4] ? f[4].split('|') : null; GEN[i] = f[5]; REG[i] = +f[6]; EMD[i] = f[7] || '';
+    T[i] = f[0]; LAT[i] = +f[1]; LNG[i] = +f[2]; NAME[i] = f[3]; SPEC[i] = f[4] ? f[4].split('|') : null; GEN[i] = f[5]; REG[i] = +f[6]; EMD[i] = f[7] || ''; OB[i] = f[9] || '';
     const s = SG[REG[i]]; s.lat += LAT[i]; s.lng += LNG[i]; s.n++;
     const key = REG[i] + '|' + EMD[i]; let e = em.get(key);
     if (e === undefined) { e = EG.length; em.set(key, e); EG.push({label: (s.label + ' ' + EMD[i]).trim(), lat: 0, lng: 0, n: 0, c: 0, lv: 'em'}); }
@@ -727,10 +764,11 @@ document.addEventListener('click', e => {
   const tn = e.target.closest('[data-tn]'); if (tn) { [...tn.dataset.tn].forEach(v => F.types.delete(v)); applyFilters(); return; }
   const g = e.target.closest('#grpChips [data-g]'); if (g) { const v = g.dataset.g; F.groups.has(v) ? F.groups.delete(v) : F.groups.add(v); applyFilters(); return; }
   const p = e.target.closest('[data-p]'); if (p) { const v = p.dataset.p; F.pain.has(v) ? F.pain.delete(v) : F.pain.add(v); applyFilters(); return; }
+  const o = e.target.closest('[data-ob]'); if (o) { const v = o.dataset.ob; F.ob.has(v) ? F.ob.delete(v) : F.ob.add(v); applyFilters(); return; }
   const bar = e.target.closest('.bar'); if (bar) { LISTG = LISTG === bar.dataset.g ? null : bar.dataset.g; renderResults(); return; }
   const it = e.target.closest('.it'); if (it) { focusInst(+it.dataset.i); return; }
 });
-$('#gAll').onclick = () => { GROUPS.forEach(g => F.groups.add(g)); PAIN.forEach(p => F.pain.add(p)); applyFilters(); };
+$('#gAll').onclick = () => { GROUPS.forEach(g => F.groups.add(g)); PAIN.forEach(p => F.pain.add(p)); OBS.forEach(p => F.ob.add(p)); applyFilters(); };
 $('#gNone').onclick = () => { F.groups.clear(); applyFilters(); };
 $('#more').onclick = moreList;
 $('#copyBtn').onclick = async () => {
