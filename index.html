@@ -599,8 +599,8 @@ async function showInfo(i, quiet) {
     <dl>
       <dt>주소</dt><dd>${d ? esc(d.addr) : '불러오는 중'}</dd>
       <dt>전화</dt><dd>${d ? esc(d.tel || '-') : ''}</dd>
-      <dt>개설일</dt><dd>${esc(estb || '-')}</dd>
-      <dt>의사 수</dt><dd>${d ? esc((d.dr || 0) + '명' + (d.sdr && +d.sdr ? ` (의과 전문의 ${d.sdr}명)` : '')) : ''}</dd>
+      <dt>${esc((META && META.estbLabel) || '개설일')}</dt><dd>${esc(estb || '-')}</dd>
+      <dt>${esc((META && META.drLabel) || '의사 수')}</dt><dd>${d ? esc((d.dr || 0) + '명' + (d.sdr && +d.sdr ? ` (의과 전문의 ${d.sdr}명)` : '')) : ''}</dd>
       ${subs ? `<dt>신고 과목</dt><dd>${esc(subs)}</dd>` : ''}
       ${C ? `<dt>기준점에서</dt><dd>${fmtD(dist(C.lat, C.lng, LAT[i], LNG[i]))}</dd>` : ''}
     </dl>
@@ -683,7 +683,7 @@ async function loadData() {
   for (const g of SG) { let nm = g.label.split(' ')[0]; if (nm === '광주' || nm === '전남') nm = '전남광주'; let k = sdm.get(nm); if (k === undefined) { k = SD.length; sdm.set(nm, k); SD.push({label: nm, lat: 0, lng: 0, n: 0, c: 0, lv: 'sd'}); } g.sd = k; const d = SD[k]; d.lat += g.lat; d.lng += g.lng; d.n += g.n; }
   for (const g of [...SD, ...SG, ...EG]) if (g.n) { g.lat /= g.n; g.lng /= g.n; }
   $('#hdrMeta').textContent = `${META.baseDate} 기준 · 전국 ${fmtN(N)}곳 · ${META.source}`;
-  $('#foot').textContent = `출처: ${META.source}, ${META.baseDate} 기준(공공누리 제1유형). 데이터 생성 ${META.built}. 일반의원 대표 과목은 카카오맵 표시 정보를 조회할 때만 보여 주며 저장하지 않습니다.`;
+  $('#foot').textContent = `출처: ${META.source}, ${META.baseDate} 기준(공공누리 제1유형). 데이터 생성 ${META.built}. 일반의원 대표 과목은 카카오맵 표시 정보를 조회할 때만 보여 주며 저장하지 않습니다.${META.note ? ' ' + META.note : ''}`;
   fetchText('data/detail.tsv').then(t => { DETAIL = t.split('\n'); if (C) { const k = shown; renderResults(); while (shown < k) moreList(); } }).catch(() => toast('상세정보를 불러오지 못했습니다'));
 }
 
