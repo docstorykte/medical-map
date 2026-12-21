@@ -47,6 +47,7 @@ ol{margin:6px 0 0;padding-left:20px}li{margin:3px 0}
     <h2>지금 지도에 올라간 데이터</h2>
     <div class="big" id="curDate">확인 중</div>
     <div class="mut" id="curInfo"></div>
+    <div class="mut" id="lastAuto"></div>
   </section>
 
   <section class="sec">
@@ -94,6 +95,7 @@ ol{margin:6px 0 0;padding-left:20px}li{margin:3px 0}
       <li>보건소·보건지소·보건진료소처럼 행안부 병원·의원 데이터에 없는 곳은 지금 지도에 있는 것을 그대로 둡니다.</li>
       <li>하루 호출 한도(심평원 10,000건, 행안부 서비스별 500건)를 넘으면 멈추고, 다음 날 이어서 받을 수 있습니다.</li>
       <li>올린 뒤 1~2분이면 지도에 반영됩니다. 이전 데이터는 GitHub 변경 기록에 남습니다.</li>
+      <li>주소 끝에 <code>?auto</code>를 붙여 열면(윈도우 작업 스케줄러의 매주 자동 실행용) 이 브라우저에 저장된 키로 바로 갱신을 시작합니다. 서버 오류는 계속 모드처럼 다시 시도하고(최대 20시간), 다른 창에서 이미 갱신 중이면 시작하지 않습니다.</li>
     </ol>
   </section>
 </main>
@@ -125,6 +127,8 @@ const pad = n => String(n).padStart(2, '0');
 const fmt = n => Number(n || 0).toLocaleString('ko-KR');
 let calls = 0, stopFlag = false, running = false, PERSIST = false, DEADLINE = 0;
 const LONG_WAIT_S = 600, PERSIST_MS = 48 * 3600 * 1000;
+const AUTO = new URLSearchParams(location.search).has('auto'), AUTO_MS = 20 * 3600 * 1000, TITLE0 = document.title;
+let AUTO_RUN = false;
 
 class ApiError extends Error { constructor(code, msg) { super(`공공데이터포털 오류 코드 ${code}: ${msg}`); this.code = code; } }
 class NetError extends Error {}
@@ -680,8 +684,16 @@ async function showResume() {
 }
 async function keepAwake(on) { try { if (on && 'wakeLock' in navigator) wl = await navigator.wakeLock.request('screen'); else if (!on && wl) { await wl.release(); wl = null; } } catch (e) {} }
 document.addEventListener('visibilitychange', () => { if (running && document.visibilityState === 'visible') keepAwake(true); });
-function setBusy(b) { running = b; $('#start').disabled = b; $('#stop').disabled = !b; $('#forget').disabled = b; $('#reset').disabled = b; keepAwake(b); }
-function finish(ok, msg) { const r = $('#result'); r.className = ok ? 'ok' : 'err'; r.textContent = msg; setBusy(false); step(ok ? '완료' : '멈춤', ok ? 1 : null); showResume(); }
+function setBusy(b) { running = b; if (b) document.title = '⏳ 갱신 중 · ' + TITLE0; $('#start').disabled = b; $('#stop').disabled = !b; $('#forget').disabled = b; $('#reset').disabled = b; keepAwake(b); }
+function finish(ok, msg) { const r = $('#result'); r.className = ok ? 'ok' : 'err'; r.textContent = msg; setBusy(false); step(ok ? '완료' : '멈춤', ok ? 1 : null); showResume();
+  document.title = (ok ? '✅ 갱신 완료 · ' : '⚠ 갱신 멈춤 · ') + TITLE0;
+  if (AUTO_RUN) { store.set('lastAuto', JSON.stringify({at: Date.now(), ok, msg})); showLastAuto(); } }
+function showLastAuto() {
+  let a = null; try { a = JSON.parse(store.get('lastAuto') || 'null'); } catch (e) {}
+  if (!a) { $('#lastAuto').textContent = ''; return; }
+  const d = new Date(a.at);
+  $('#lastAuto').textContent = `지난 자동 업데이트: ${d.getMonth() + 1}월 ${d.getDate()}일 ${pad(d.getHours())}:${pad(d.getMinutes())} · ${a.ok ? '완료' : '멈춤 - ' + a.msg}`;
+}
 
 async function runHira(c) {
   step('2/5 심평원 접속 확인', .02);
@@ -714,17 +726,20 @@ async function runHira(c) {
   return {sha, out};
 }
 
-async function run() {
+async function run(auto = false) {
+  AUTO_RUN = auto;
   const key = $('#kHira').value.trim(), token = $('#kGh').value.trim(), repo = $('#repo').value.trim().replace(/^https?:\/\/github\.com\//, '').replace(/\/$/, '');
   const src = (document.querySelector('input[name=src]:checked') || {}).value || 'mois';
-  if (!key) return finish(false, '공공데이터포털 일반 인증키를 넣어 주세요.');
-  if (!token) return finish(false, 'GitHub 토큰을 넣어 주세요.');
+  const autoHint = auto ? ' 자동 업데이트는 이 브라우저에 저장된 키를 씁니다. 키를 넣고 "이 브라우저에 저장"을 체크한 뒤 한 번 갱신해 주세요.' : '';
+  if (!key) return finish(false, '공공데이터포털 일반 인증키를 넣어 주세요.' + autoHint);
+  if (!token) return finish(false, 'GitHub 토큰을 넣어 주세요.' + autoHint);
   if (!/^[\w.-]+\/[\w.-]+$/.test(repo)) return finish(false, 'GitHub 저장소를 "아이디/저장소이름" 형식으로 넣어 주세요.');
   store.set('hiraKey', $('#sHira').checked ? key : ''); store.set('ghToken', $('#sGh').checked ? token : ''); store.set('ghRepo', repo); store.set('src', src);
-  PERSIST = $('#persist').checked; DEADLINE = Date.now() + PERSIST_MS;
+  PERSIST = auto || $('#persist').checked; DEADLINE = Date.now() + (auto ? AUTO_MS : PERSIST_MS);
   stopFlag = false; calls = 0; setBusy(true); $('#result').textContent = ''; $('#log').textContent = '';
   const t0 = Date.now(), srcName = src === 'mois' ? '행안부' : '심평원';
   try {
+    if (auto) log('매주 자동 업데이트로 시작했습니다(서버 오류는 10분마다 다시 시도, 호출 한도를 넘으면 다음 날 0시 넘어 이어서 받음 · 최대 20시간)');
     await loadCurrent();
     let st = await getState();
     if (st && Date.now() - st.started > STALE_MS) { await DB.clear(); st = null; log('3일 지난 저장 내용을 지우고 처음부터 받습니다'); }
@@ -759,7 +774,16 @@ $('#kGh').value = store.get('ghToken'); $('#sGh').checked = !!store.get('ghToken
 const guess = /\.github\.io$/.test(location.hostname) ? location.hostname.split('.')[0] + '/' + (location.pathname.split('/').filter(Boolean)[0] || '') : '';
 $('#repo').value = store.get('ghRepo') || guess;
 { const sv = store.get('src'); const r = sv && document.querySelector(`input[name=src][value=${sv}]`); if (r) r.checked = true; }
-$('#start').addEventListener('click', run);
+// 같은 브라우저의 다른 창·탭에서 동시에 갱신하지 않도록 잠금
+async function runLocked(auto) {
+  if (running) return;
+  if (!navigator.locks) return run(auto);
+  await navigator.locks.request('medmap-update', {ifAvailable: true}, async lock => {
+    if (!lock) { AUTO_RUN = false; finish(false, '다른 창이나 탭에서 이미 갱신이 진행 중이라 시작하지 않았습니다. 그 창에서 끝날 때까지 기다려 주세요.'); return; }
+    await run(auto);
+  });
+}
+$('#start').addEventListener('click', () => runLocked(false));
 $('#stop').addEventListener('click', () => { stopFlag = true; step('중단하는 중…'); });
 let resetArmed = false;
 $('#reset').addEventListener('click', async () => {
@@ -767,7 +791,12 @@ $('#reset').addEventListener('click', async () => {
   resetArmed = false; $('#reset').textContent = '처음부터 다시 받기'; await DB.clear(); log('받아 둔 내용을 지웠습니다. 다음 실행은 처음부터 받습니다.'); showResume();
 });
 $('#forget').addEventListener('click', () => { store.set('hiraKey', ''); store.set('ghToken', ''); $('#kHira').value = ''; $('#kGh').value = ''; $('#sHira').checked = $('#sGh').checked = false; log('저장된 키와 토큰을 지웠습니다.'); });
-loadCurrent(); showResume();
+loadCurrent(); showResume(); showLastAuto();
+if (AUTO) {   // 작업 스케줄러가 update.html?auto 로 열면 저장된 키로 바로 시작
+  history.replaceState(null, '', location.pathname);   // 새로 고침해도 다시 시작하지 않게 주소에서 ?auto 제거
+  log('매주 자동 업데이트로 열렸습니다. 잠시 뒤 시작합니다.');
+  setTimeout(() => runLocked(true), 2000);
+}
 }
 </script>
 </body>
