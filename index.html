@@ -172,6 +172,10 @@ details.sec summary{font-weight:700;font-size:14px;cursor:pointer;min-height:28p
 .pill.sel,.pt.sel{outline:3px solid var(--red);outline-offset:1px}
 .bld{display:inline-flex;align-items:center;gap:3px;background:#0b0d0f;color:#fff;border-radius:14px;padding:3px 8px;font:700 12px/1.2 "Pretendard Variable",Pretendard,sans-serif;cursor:pointer;box-shadow:0 1px 4px rgba(0,0,0,.3);white-space:nowrap}
 .bld .dot{width:8px;height:8px;border:1px solid #fff}
+/* 이름표의 앞쪽 점이 정확히 그 건물 위치에 오도록: 0 크기 기준점에 붙이고 이름표는 오른쪽으로 펼침 */
+.anc{position:relative;width:0;height:0}
+.anc>.pill,.anc>.bld{position:absolute;top:0;transform:translateY(-50%)}
+.anc>.pill{left:-12px}.anc>.bld{left:-13px}
 .agg{border-radius:50%;background:rgba(11,13,15,.78);color:#fff;display:grid;place-items:center;text-align:center;font:700 12px/1.1 "Pretendard Variable",Pretendard,sans-serif;border:2px solid #fff;cursor:pointer;padding:2px}
 .bdot{min-width:18px;height:18px;border-radius:9px;background:#0b0d0f;color:#fff;font:700 11px/18px "Pretendard Variable",Pretendard,sans-serif;text-align:center;padding:0 4px;border:1.5px solid #fff;cursor:pointer;box-shadow:0 0 0 1px rgba(0,0,0,.3)}
 .agg small{display:block;font-weight:500;font-size:10px;opacity:.85;max-width:64px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -547,9 +551,10 @@ function render() {
         const by = new Map(); for (const i of ids) { const k = LAT[i].toFixed(5) + ',' + LNG[i].toFixed(5); (by.get(k) || by.set(k, []).get(k)).push(i); }
         if (w <= 2000) queueGeo(ids);
         const pm = by.size <= 90 ? 'name' : by.size <= 220 ? 'short' : 'dot';
+        const anc = el => { const w = document.createElement('div'); w.className = 'anc'; w.appendChild(el); return w; };
         for (const g of by.values()) {
-          if (g.length === 1) items.push({lat: LAT[g[0]], lng: LNG[g[0]], el: ptEl(g[0], pm), z: g[0] === SEL ? 40 : 2});
-          else items.push({lat: LAT[g[0]], lng: LNG[g[0]], el: pm === 'dot' ? bldDot(g) : bldEl(g), z: g.includes(SEL) ? 40 : 3});
+          if (g.length === 1) items.push({lat: LAT[g[0]], lng: LNG[g[0]], el: pm === 'dot' ? ptEl(g[0], pm) : anc(ptEl(g[0], pm)), z: g[0] === SEL ? 40 : 2});
+          else items.push({lat: LAT[g[0]], lng: LNG[g[0]], el: pm === 'dot' ? bldDot(g) : anc(bldEl(g)), z: g.includes(SEL) ? 40 : 3});
         }
       }
     }
