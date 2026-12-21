@@ -465,7 +465,7 @@ function rowFromMois(r, api, prev = null) {
     if ('ABCDEFG'.includes(t) && 'ABCDEFG'.includes(ref.o.t) && ref.o.t !== t) { t = ref.o.t; bump('종별 심평원 기준 보정'); }
     url = ref.o.url; ob = ref.o.ob || 'x';   // x: 심평원 자료와 연결됐고 분만실·난임시술 등록 없음
   }
-  if ((t === 'B' || t === 'C') && isTop(name, lat, lng)) t = 'A';
+  if ((t === 'B' || t === 'C') && !(ref && ref.how === 'name') && isTop(name, lat, lng)) t = 'A';   // 심평원 자료와 연결되면 그 종별을 따름
   const subs = String(r.MDEXM_SBJCT_CN_NM || '').split(/\s*,\s*/).filter(Boolean);
   let spec = '', g = '';
   if ('ABCDEH'.includes(t)) {
@@ -478,7 +478,43 @@ function rowFromMois(r, api, prev = null) {
   return {key: r.MNG_NO, t, lat, lng, name, spec, g, region, ob, emd: emdOf(r.LOTNO_ADDR, r.ROAD_NM_ADDR),
           addr, tel: r.TELNO || '', url, estb: ymd(r.LCPMT_YMD), dr: r.HCWKR_CNT || '', sdr: '', subs: 'IJ'.includes(t) ? '' : subs.join(',')};
 }
+let DUPS = [];
+function tidyRows(rows) {
+  DUPS = [];
+  // 1) 심평원 참고자료를 모든 행에 다시 적용(종별·홈페이지·산부인과 세부) - 바뀐 것만 받을 때도 전체가 같은 기준이 되도록
+  let fixT = 0, dup = 0;
+  if (REF) for (const r of rows.values()) {
+    if (!'ABCDEFGHIJ'.includes(r.t)) continue;
+    const m = refFind(r.name, r.addr, +r.lat, +r.lng); if (!m || m.how !== 'name') continue;
+    if ('ABCDEFG'.includes(r.t) && 'ABCDEFG'.includes(m.o.t) && r.t !== m.o.t) { r.t = m.o.t; fixT++; }
+    if (!r.url && m.o.url) r.url = m.o.url;
+    r.ob = m.o.ob || 'x';
+  }
+  // 2) 같은 기관이 관리번호 두 개로 올라온 경우(옛 번호 + PHMA 번호) 하나만 남김 - 종별·이름·도로명주소가 같으면 같은 기관으로 봄
+  const seen = new Map();
+  for (const [k, r] of rows) {
+    const g = r.t + '|' + normInst(r.name) + '|' + addrKey(r.addr); if (!addrKey(r.addr)) continue;
+    const p = seen.get(g);
+    if (p === undefined) { seen.set(g, k); continue; }
+    const keepNew = /^PHMA/.test(k) && !/^PHMA/.test(p);
+    if (DUPS.length < 200) DUPS.push(`${r.name}(${p}·${k})`);
+    rows.delete(keepNew ? p : k); if (keepNew) seen.set(g, k); dup++;
+  }
+  // 3) 같은 도로명주소(같은 건물)의 기관은 한 점으로 - 가장 가운데 있는 좌표로 맞춤
+  const bg = new Map(); let moved = 0;
+  for (const r of rows.values()) { const k = addrKey(r.addr); if (k) (bg.get(k) || bg.set(k, []).get(k)).push(r); }
+  for (const g of bg.values()) {
+    if (g.length < 2) continue;
+    let best = g[0], bs = Infinity;
+    for (const a of g) { let sum = 0; for (const b of g) sum += km(+a.lat, +a.lng, +b.lat, +b.lng); if (sum < bs) { bs = sum; best = a; } }
+    for (const r of g) if (r !== best && km(+r.lat, +r.lng, +best.lat, +best.lng) > .001) { r.lat = +best.lat; r.lng = +best.lng; moved++; }
+  }
+  if (moved) STAT['같은 건물 위치 맞춤'] = moved;
+  if (fixT) STAT['종별 심평원 기준 보정(전체 재확인)'] = fixT;
+  if (dup) { STAT['같은 기관 중복 등록 정리'] = dup; log(`  중복 등록 정리 예: ${DUPS.slice(0, 3).join(', ')}`); }
+}
 function buildRows(rows, syncedAt, keepNote = '', refVer = '') {
+  tidyRows(rows);
   const regions = [], ridx = new Map(), core = [], detail = [], cnt = {};
   for (const r of rows.values()) {
     let ri = ridx.get(r.region); if (ri === undefined) { ri = regions.length; ridx.set(r.region, ri); regions.push(r.region); }
